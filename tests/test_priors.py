@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 
 from learning_w_coi.priors.gaussian import factorized_gaussian_report, gaussian_partition_diagnostics
+from learning_w_coi.priors.finite import factorized_finite_report, solve_finite_scalar_prior_dp
 from learning_w_coi.priors.uniform import factorized_uniform_report
 
 
@@ -48,3 +49,40 @@ def test_gaussian_diagnostics_returns_rows():
     )
     assert diagnostics["best_n"] >= 1
     assert len(diagnostics["by_n"]) == 4
+
+
+def test_finite_scalar_prior_dp_splits_when_bias_is_small():
+    partition = solve_finite_scalar_prior_dp(
+        np.array([0.0, 1.0]),
+        beta=0.0,
+    )
+    assert partition.blocks == [(0, 0), (1, 1)]
+    assert np.allclose(partition.posterior_means, [0.0, 1.0])
+    assert partition.objective == 0.0
+
+
+def test_finite_scalar_prior_dp_babbles_when_bias_is_large():
+    partition = solve_finite_scalar_prior_dp(
+        np.array([0.0, 1.0]),
+        beta=1.0,
+    )
+    assert partition.blocks == [(0, 1)]
+    assert partition.n_intervals == 1
+
+
+def test_factorized_finite_report_from_weight_bank():
+    weight_bank = np.array(
+        [
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [2.0, 0.0],
+        ]
+    )
+    report = factorized_finite_report(
+        w_l_star=weight_bank[1],
+        b=np.array([0.01, 0.0]),
+        weight_bank=weight_bank,
+    )
+    assert report.n_intervals == 3
+    assert report.report_index == 1
+    assert np.allclose(report.posterior_w_mean, weight_bank[1])

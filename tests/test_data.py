@@ -59,6 +59,57 @@ def test_load_adult_mocked(monkeypatch, tmp_path):
     assert set(bundle.y.astype(str)) == {"<=50K", ">50K"}
 
 
+def test_load_prosper_from_cache(tmp_path):
+    frame = pd.DataFrame(
+        {
+            "LoanOriginalAmount": [5000, 7000, 9000, 11000],
+            "EmploymentStatus": ["Employed", "Self-employed", "Employed", "Other"],
+            "ListingKey": ["a", "b", "c", "d"],
+            "ProsperRating (Alpha)": ["A", "B", "C", "D"],
+            "ProsperScore": [1.0, None, 4.0, 11.0],
+        }
+    )
+    frame.to_csv(tmp_path / "prosperLoanData.csv", index=False)
+
+    bundle = load_dataset(name="prosper", cache_dir=tmp_path)
+    assert bundle.X.shape == (3, 2)
+    assert "ListingKey" not in bundle.X.columns
+    assert "ProsperRating (Alpha)" not in bundle.X.columns
+    assert bundle.target_name == "ProsperScore"
+    assert list(bundle.y.astype(str)) == ["1", "4", "11"]
+    assert bundle.metadata["class_labels"] == ["1", "4", "11"]
+
+
+def test_load_bar_pass_prediction_from_cache(tmp_path):
+    frame = pd.DataFrame(
+        {
+            "ID": [101, 102, 103, 104],
+            "lsat": [155.0, 160.0, 150.0, 170.0],
+            "ugpa": [3.1, 3.5, 2.9, 3.8],
+            "race1": ["white", "black", "hisp", "asian"],
+            "bar": ["PASS", "FAIL", "PASS", "PASS"],
+            "bar_passed": [1, 0, 1, 1],
+            "bar1": ["PASS", "FAIL", "PASS", "PASS"],
+            "bar2": [None, "FAIL", None, None],
+            "dnn_bar_pass_prediction": [0.9, 0.2, 0.8, 0.95],
+            "pass_bar": [1, 0, 1, 1],
+        }
+    )
+    frame.to_csv(tmp_path / "bar_pass_prediction.csv", index=False)
+
+    bundle = load_dataset(name="bar_pass_prediction", cache_dir=tmp_path)
+    assert bundle.X.shape == (4, 3)
+    assert bundle.target_name == "pass_bar"
+    assert list(bundle.y.astype(str)) == ["1", "0", "1", "1"]
+    assert "ID" not in bundle.X.columns
+    assert "bar" not in bundle.X.columns
+    assert "bar_passed" not in bundle.X.columns
+    assert "bar1" not in bundle.X.columns
+    assert "bar2" not in bundle.X.columns
+    assert "dnn_bar_pass_prediction" not in bundle.X.columns
+    assert bundle.metadata["class_labels"] == ["0", "1"]
+
+
 def test_local_loader_and_preprocessor(tmp_path):
     frame = pd.DataFrame(
         {

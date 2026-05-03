@@ -44,3 +44,32 @@ class FactorizedGaussianReport:
     beta: float
     residual_max: float
     n_intervals: int
+
+
+@dataclass
+class FiniteScalarPartition:
+    s_values: np.ndarray
+    probs: np.ndarray
+    blocks: list[tuple[int, int]]
+    posterior_means: np.ndarray
+    objective: float
+    n_intervals: int
+
+
+@dataclass
+class FactorizedFiniteReport:
+    report_index: int
+    s: float
+    z: np.ndarray
+    s_interval: Tuple[float, float]
+    posterior_s_mean: float
+    posterior_w_mean: np.ndarray
+    support_index: int
+    s_values: np.ndarray
+    probs: np.ndarray
+    blocks: list[tuple[int, int]]
+    posterior_s_means: np.ndarray
+    b_hat: np.ndarray
+    beta: float
+    objective: float
+    n_intervals: int

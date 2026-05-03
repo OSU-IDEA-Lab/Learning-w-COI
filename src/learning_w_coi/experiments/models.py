@@ -5,6 +5,7 @@ from copy import deepcopy
 import numpy as np
 import torch
 from sklearn.model_selection import train_test_split
+from sklearn.neural_network import MLPClassifier
 from sklearn.svm import LinearSVC
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
@@ -15,13 +16,21 @@ from learning_w_coi.experiments.types import WeightExtractor
 class LinearSVCWeightExtractor(WeightExtractor):
     name = "linear_svm"
 
-    def __init__(self, *, c: float = 1.0, max_iter: int = 20000, random_state: int = 0):
-        self.model = LinearSVC(
-            C=c,
-            dual=False,
-            max_iter=max_iter,
-            random_state=random_state,
-        )
+    def __init__(
+        self,
+        *,
+        c: float | None = None,
+        max_iter: int | None = None,
+        random_state: int | None = 0,
+    ):
+        kwargs: dict[str, object] = {}
+        if c is not None:
+            kwargs["C"] = c
+        if max_iter is not None:
+            kwargs["max_iter"] = max_iter
+        if random_state is not None:
+            kwargs["random_state"] = random_state
+        self.model = LinearSVC(**kwargs)
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> None:
         self.model.fit(X, y)
@@ -29,9 +38,78 @@ class LinearSVCWeightExtractor(WeightExtractor):
     def predict(self, X: np.ndarray) -> np.ndarray:
         return self.model.predict(X)
 
+    def predict_with_weights(self, X: np.ndarray, weights: np.ndarray) -> np.ndarray:
+        coef = np.asarray(weights, dtype=float).reshape(self.model.coef_.shape)
+        scores = np.asarray(X, dtype=float) @ coef.T + np.asarray(self.model.intercept_, dtype=float)
+        if coef.shape[0] == 1:
+            return np.where(scores.reshape(-1) >= 0.0, self.model.classes_[1], self.model.classes_[0])
+        return self.model.classes_[np.argmax(scores, axis=1)]
+
     def extract_weights(self) -> np.ndarray:
         coef = np.asarray(self.model.coef_, dtype=float)
         return coef.reshape(-1)
+
+
+class SklearnMLPWeightExtractor(WeightExtractor):
+    name = "sklearn_mlp"
+
+    def __init__(self, *, random_state: int | None = 0):
+        kwargs: dict[str, object] = {}
+        if random_state is not None:
+            kwargs["random_state"] = random_state
+        self.model = MLPClassifier(**kwargs)
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> None:
+        self.model.fit(X, y)
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return self.model.predict(X)
+
+    def predict_with_weights(self, X: np.ndarray, weights: np.ndarray) -> np.ndarray:
+        coefs, intercepts = self._unpack_weights(weights)
+        activations = np.asarray(X, dtype=float)
+        for coef, intercept in zip(coefs[:-1], intercepts[:-1]):
+            activations = self._hidden_activation(activations @ coef + intercept)
+        scores = activations @ coefs[-1] + intercepts[-1]
+        if scores.shape[1] == 1:
+            return self.model.classes_[(scores.reshape(-1) > 0.0).astype(int)]
+        return self.model.classes_[np.argmax(scores, axis=1)]
+
+    def extract_weights(self) -> np.ndarray:
+        parts = []
+        for coef, intercept in zip(self.model.coefs_, self.model.intercepts_):
+            parts.append(np.asarray(coef, dtype=float).reshape(-1))
+            parts.append(np.asarray(intercept, dtype=float).reshape(-1))
+        return np.concatenate(parts)
+
+    def _unpack_weights(self, weights: np.ndarray) -> tuple[list[np.ndarray], list[np.ndarray]]:
+        flat = np.asarray(weights, dtype=float).reshape(-1)
+        offset = 0
+        coefs: list[np.ndarray] = []
+        intercepts: list[np.ndarray] = []
+        for coef_template, intercept_template in zip(self.model.coefs_, self.model.intercepts_):
+            coef_size = int(np.prod(coef_template.shape))
+            intercept_size = int(np.prod(intercept_template.shape))
+            coef = flat[offset : offset + coef_size].reshape(coef_template.shape)
+            offset += coef_size
+            intercept = flat[offset : offset + intercept_size].reshape(intercept_template.shape)
+            offset += intercept_size
+            coefs.append(coef)
+            intercepts.append(intercept)
+        if offset != len(flat):
+            raise ValueError(f"Expected {offset} MLP parameters, got {len(flat)}.")
+        return coefs, intercepts
+
+    def _hidden_activation(self, values: np.ndarray) -> np.ndarray:
+        if self.model.activation == "identity":
+            return values
+        if self.model.activation == "logistic":
+            return 1.0 / (1.0 + np.exp(-values))
+        if self.model.activation == "tanh":
+            return np.tanh(values)
+        if self.model.activation == "relu":
+            return np.maximum(values, 0.0)
+        raise ValueError(f"Unsupported MLP activation: {self.model.activation}")
 
 
 class TwoLayerMLP(nn.Module):
@@ -139,6 +217,15 @@ class TorchMLPWeightExtractor(WeightExtractor):
         self.model.eval()
         with torch.no_grad():
             logits = self.model(torch.tensor(X, dtype=torch.float32))
+            return torch.argmax(logits, dim=1).cpu().numpy()
+
+    def predict_with_weights(self, X: np.ndarray, weights: np.ndarray) -> np.ndarray:
+        model = deepcopy(self.model)
+        vector = torch.tensor(np.asarray(weights, dtype=float), dtype=torch.float32)
+        nn.utils.vector_to_parameters(vector, model.parameters())
+        model.eval()
+        with torch.no_grad():
+            logits = model(torch.tensor(X, dtype=torch.float32))
             return torch.argmax(logits, dim=1).cpu().numpy()
 
     def extract_weights(self) -> np.ndarray:

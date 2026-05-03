@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pandas as pd
 import requests
-from sklearn.datasets import load_breast_cancer, load_wine
 
 from learning_w_coi.data.types import DatasetBundle
 
@@ -28,6 +27,36 @@ ADULT_COLUMNS = [
 ]
 
 CREDIT_COLUMNS = [f"A{i}" for i in range(1, 17)]
+PROSPER_TARGET = "ProsperScore"
+PROSPER_EXCLUDED_FEATURES = [
+    "ListingKey",
+    "ListingNumber",
+    "ListingCreationDate",
+    "CreditGrade",
+    "LoanStatus",
+    "ClosedDate",
+    "DateCreditPulled",
+    "FirstRecordedCreditLine",
+    "GroupKey",
+    "LoanKey",
+    "LoanNumber",
+    "LoanOriginationDate",
+    "LoanOriginationQuarter",
+    "MemberKey",
+    "ProsperRating (numeric)",
+    "ProsperRating (Alpha)",
+]
+BAR_PASS_TARGET = "pass_bar"
+BAR_PASS_EXCLUDED_FEATURES = [
+    "ID",
+    "bar",
+    "bar_passed",
+    "bar1",
+    "bar1_yr",
+    "bar2",
+    "bar2_yr",
+    "dnn_bar_pass_prediction",
+]
 
 BUILTIN_DATASETS = {
     "credit_approval": {
@@ -40,15 +69,15 @@ BUILTIN_DATASETS = {
         "task": "classification",
         "source": "uci",
     },
-    "breast_cancer": {
-        "loader": "_load_breast_cancer",
+    "prosper": {
+        "loader": "_load_prosper",
         "task": "classification",
-        "source": "sklearn",
+        "source": "local_cache",
     },
-    "wine": {
-        "loader": "_load_wine",
+    "bar_pass_prediction": {
+        "loader": "_load_bar_pass_prediction",
         "task": "classification",
-        "source": "sklearn",
+        "source": "local_cache",
     },
 }
 
@@ -154,35 +183,66 @@ def _load_adult(cache_dir: str | Path) -> DatasetBundle:
     )
 
 
-def _load_breast_cancer(cache_dir: str | Path) -> DatasetBundle:
-    del cache_dir
-    dataset = load_breast_cancer(as_frame=True)
-    X = dataset.data.copy()
-    y = dataset.target.copy()
-    class_labels = [str(name) for name in dataset.target_names]
+def _load_prosper(cache_dir: str | Path) -> DatasetBundle:
+    cache_path = _ensure_cache_dir(cache_dir)
+    data_path = cache_path / "prosperLoanData.csv"
+    if not data_path.exists():
+        raise FileNotFoundError(
+            f"Prosper dataset not found at {data_path}. "
+            "Place prosperLoanData.csv in the cache directory or pass it as a local dataset."
+        )
+
+    frame = pd.read_csv(data_path)
+    if PROSPER_TARGET not in frame.columns:
+        raise ValueError(f"Prosper target column {PROSPER_TARGET!r} was not found in {data_path}.")
+
+    frame = frame.dropna(subset=[PROSPER_TARGET]).copy()
+    y = frame[PROSPER_TARGET].astype(int).astype(str)
+    drop_columns = [PROSPER_TARGET] + [column for column in PROSPER_EXCLUDED_FEATURES if column in frame.columns]
+    X = frame.drop(columns=drop_columns).copy()
     return _normalize_bundle(
         X,
         y,
-        name="breast_cancer",
-        target_name="target",
-        source="sklearn",
-        extra_metadata={"class_labels": class_labels},
+        name="prosper",
+        target_name=PROSPER_TARGET,
+        source="local_cache",
+        source_path=str(data_path),
+        extra_metadata={
+            "class_labels": sorted(y.unique(), key=int),
+            "excluded_features": [column for column in PROSPER_EXCLUDED_FEATURES if column in frame.columns],
+        },
     )
 
 
-def _load_wine(cache_dir: str | Path) -> DatasetBundle:
-    del cache_dir
-    dataset = load_wine(as_frame=True)
-    X = dataset.data.copy()
-    y = dataset.target.copy()
-    class_labels = [str(name) for name in dataset.target_names]
+def _load_bar_pass_prediction(cache_dir: str | Path) -> DatasetBundle:
+    cache_path = _ensure_cache_dir(cache_dir)
+    data_path = cache_path / "bar_pass_prediction.csv"
+    if not data_path.exists():
+        raise FileNotFoundError(
+            f"Bar pass prediction dataset not found at {data_path}. "
+            "Place bar_pass_prediction.csv in the cache directory or pass it as a local dataset."
+        )
+
+    frame = pd.read_csv(data_path)
+    if BAR_PASS_TARGET not in frame.columns:
+        raise ValueError(f"Bar pass target column {BAR_PASS_TARGET!r} was not found in {data_path}.")
+
+    frame = frame.dropna(subset=[BAR_PASS_TARGET]).copy()
+    y = frame[BAR_PASS_TARGET].astype(int).astype(str)
+    excluded_features = [column for column in BAR_PASS_EXCLUDED_FEATURES if column in frame.columns]
+    drop_columns = [BAR_PASS_TARGET] + excluded_features
+    X = frame.drop(columns=drop_columns).copy()
     return _normalize_bundle(
         X,
         y,
-        name="wine",
-        target_name="target",
-        source="sklearn",
-        extra_metadata={"class_labels": class_labels},
+        name="bar_pass_prediction",
+        target_name=BAR_PASS_TARGET,
+        source="local_cache",
+        source_path=str(data_path),
+        extra_metadata={
+            "class_labels": sorted(y.unique(), key=int),
+            "excluded_features": excluded_features,
+        },
     )
 
 
