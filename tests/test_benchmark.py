@@ -35,6 +35,7 @@ def test_run_benchmark_smoke_builtin(tmp_path):
         k_runs=1,
         cache_dir=tmp_path,
         output_dir=tmp_path,
+        prior_bank_dir=tmp_path / "prior_banks",
         run_id="standard_test",
         max_intervals=3,
         solver_restarts=1,
@@ -76,6 +77,7 @@ def test_run_benchmark_smoke_local_dataset(tmp_path):
         pca_dims=(2,),
         k_runs=1,
         output_dir=tmp_path,
+        prior_bank_dir=tmp_path / "prior_banks",
         mlp_hidden_dim=8,
         mlp_max_epochs=5,
         mlp_early_stopping_patience=2,
@@ -98,6 +100,7 @@ def test_run_benchmark_smoke_real_world_prior(tmp_path):
         pca_dims=(2,),
         k_runs=1,
         output_dir=tmp_path,
+        prior_bank_dir=tmp_path / "prior_banks",
         empirical_prior_samples=3,
     )
     raw_results, summary_results = run_benchmark(config)
@@ -119,6 +122,7 @@ def test_run_benchmark_full_representation_support_sweep(tmp_path):
         use_pca=False,
         k_runs=1,
         output_dir=tmp_path,
+        prior_bank_dir=tmp_path / "prior_banks",
         empirical_prior_samples=4,
         empirical_support_sizes=(2, 4),
     )
@@ -145,6 +149,7 @@ def test_run_benchmark_clamps_pca_dim_to_train_split(tmp_path):
         test_size=0.25,
         k_runs=1,
         output_dir=tmp_path,
+        prior_bank_dir=tmp_path / "prior_banks",
     )
     raw_results, _ = run_benchmark(config)
     assert int(raw_results.loc[0, "requested_pca_dim"]) == 46

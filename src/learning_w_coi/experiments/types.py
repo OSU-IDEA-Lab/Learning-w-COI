@@ -44,6 +44,9 @@ class ExperimentConfig:
     cache_dir: str | Path = "data/raw"
     output_dir: str | Path = "data/results"
     run_id: str | None = None
+    prior_bank_dir: str | Path = "data/prior_banks"
+    reuse_prior_banks: bool = True
+    save_prior_banks: bool = True
     bias_scale: float = 0.05
     bias_mode: str = "relative_to_weight"
     prior_sigma_scale: float = 1.0

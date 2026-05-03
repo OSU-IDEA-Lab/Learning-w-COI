@@ -27,10 +27,9 @@ from learning_w_coi.experiments.benchmark import (
 )
 from learning_w_coi.experiments.output import (
     prepare_run_output_dir,
-    write_prior_bank_artifacts,
     write_run_metadata,
 )
-from learning_w_coi.experiments.plotting import safe_path_part
+from learning_w_coi.experiments.plotting import safe_path_part, save_noise_plots
 from learning_w_coi.priors.geometry import decompose_weight
 from learning_w_coi.priors.noisy import (
     compress_scalar_prior_quantiles,
@@ -52,6 +51,9 @@ class NoiseBenchmarkConfig:
     cache_dir: str | Path = "data/raw"
     output_dir: str | Path = "data/noise_results"
     run_id: str | None = None
+    prior_bank_dir: str | Path = "data/prior_banks"
+    reuse_prior_banks: bool = True
+    save_prior_banks: bool = True
     bias_scale: float = 0.05
     bias_mode: str = "relative_to_weight"
     noise_prior_types: tuple[str, ...] = ("empirical",)
@@ -227,35 +229,29 @@ def _run_single_noise_trial(
 
     empirical_bank = None
     empirical_time_prior_estimate = 0.0
+    prior_bank_path: Path | None = None
+    prior_bank_cache_hit = False
     if "empirical" in config.noise_prior_types:
-        empirical_bank, empirical_time_prior_estimate = _estimate_empirical_weight_bank(
+        prior_bank_random_state = random_state + 50000
+        empirical_bank, empirical_time_prior_estimate, prior_bank_path, prior_bank_cache_hit = _estimate_empirical_weight_bank(
             base_weight_vector=w_true,
             model_name=config.model,
             X_train=X_train_array,
             y_train=y_train_encoded,
             config=config,
-            random_state=random_state + 50000,
+            random_state=prior_bank_random_state,
             progress_label=trial_label,
-        )
-
-    prior_bank_artifacts: list[dict[str, object]] = []
-    if empirical_bank is not None:
-        prior_bank_artifacts.append(
-            {
+            cache_metadata={
+                "experiment_type": "noise",
                 "dataset": dataset_name,
-                "model": config.model,
                 "run": int(run_index),
                 "representation": "full",
                 "pca_dim": 0,
                 "requested_pca_dim": 0,
-                "feature_dim": int(X_train_array.shape[1]),
-                "param_dim": int(len(w_true)),
-                "empirical_prior_samples": int(len(empirical_bank)),
-                "time_prior_estimate": float(empirical_time_prior_estimate),
-                "random_state": int(random_state),
-                "weights": empirical_bank,
-            }
+            },
         )
+
+    prior_bank_files = [prior_bank_path] if prior_bank_path is not None else []
 
     base = {
         "dataset": dataset_name,
@@ -273,6 +269,8 @@ def _run_single_noise_trial(
         "accuracy_true": accuracy_true,
         "utility_full_revelation": utility_full,
         "source": dataset.metadata.get("source"),
+        "prior_bank_cache_hit": bool(prior_bank_cache_hit),
+        "prior_bank_path": str(prior_bank_path) if prior_bank_path is not None else "",
     }
 
     rows: list[dict[str, object]] = []
@@ -403,7 +401,7 @@ def _run_single_noise_trial(
                 )
 
     _log_progress(config.show_progress, "Finished noise trial %s", trial_label)
-    return rows, prior_bank_artifacts
+    return rows, prior_bank_files
 
 
 def _summarize_noise_results(raw_results: pd.DataFrame) -> pd.DataFrame:
@@ -425,6 +423,7 @@ def _summarize_noise_results(raw_results: pd.DataFrame) -> pd.DataFrame:
             paper_time_mean=("paper_time", "mean"),
             paper_time_std=("paper_time", "std"),
             time_prior_estimate_mean=("time_prior_estimate", "mean"),
+            prior_bank_cache_hit_rate=("prior_bank_cache_hit", "mean"),
             time_support_prepare_mean=("time_support_prepare", "mean"),
             time_prior_total_mean=("time_prior_total", "mean"),
             param_dim_mean=("param_dim", "mean"),
@@ -469,29 +468,35 @@ def write_noise_benchmark_outputs(
             else:
                 raise ValueError(f"Unsupported output format: {fmt}")
             written.extend([raw_path, summary_path])
-    prior_bank_files = write_prior_bank_artifacts(
-        run_dir,
-        raw_results.attrs.get("prior_bank_artifacts", []),
-    )
+    plot_files = save_noise_plots(summary_results, run_dir / "plots")
+    prior_bank_files = sorted({Path(path) for path in raw_results.attrs.get("prior_bank_files", [])})
     metadata_files = write_run_metadata(
         run_dir,
         experiment_type="noise",
         config=config,
         data_files=written,
-        artifact_files=prior_bank_files,
+        plot_files=plot_files,
+        external_artifact_files=prior_bank_files,
         extra={
             "raw_rows": len(raw_results),
             "summary_rows": len(summary_results),
+            "prior_bank_files": [str(path) for path in prior_bank_files],
         },
     )
-    return {"run_dir": run_dir, "data_files": written, "artifact_files": prior_bank_files, **metadata_files}
+    return {
+        "run_dir": run_dir,
+        "data_files": written,
+        "plot_files": plot_files,
+        "prior_bank_files": prior_bank_files,
+        **metadata_files,
+    }
 
 
 def run_noise_benchmark(config: NoiseBenchmarkConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
     specs = _normalize_dataset_specs(config.datasets)
     rng = np.random.default_rng(config.seed)
     rows: list[dict[str, object]] = []
-    prior_bank_artifacts: list[dict[str, object]] = []
+    prior_bank_files: list[Path] = []
 
     _log_progress(
         config.show_progress,
@@ -521,7 +526,7 @@ def run_noise_benchmark(config: NoiseBenchmarkConfig) -> tuple[pd.DataFrame, pd.
         )
         for run_index in range(config.k_runs):
             random_state = config.seed + dataset_index * 100000 + run_index
-            trial_rows, trial_artifacts = _run_single_noise_trial(
+            trial_rows, trial_prior_bank_files = _run_single_noise_trial(
                 dataset.dataset_name,
                 dataset,
                 run_index=run_index,
@@ -530,11 +535,11 @@ def run_noise_benchmark(config: NoiseBenchmarkConfig) -> tuple[pd.DataFrame, pd.
                 random_state=random_state,
             )
             rows.extend(trial_rows)
-            prior_bank_artifacts.extend(trial_artifacts)
+            prior_bank_files.extend(path for path in trial_prior_bank_files if path is not None)
         _log_progress(config.show_progress, "Finished noise dataset %s", dataset.dataset_name)
 
     raw = pd.DataFrame(rows)
-    raw.attrs["prior_bank_artifacts"] = prior_bank_artifacts
+    raw.attrs["prior_bank_files"] = prior_bank_files
     summary = _summarize_noise_results(raw)
     _log_progress(
         config.show_progress,

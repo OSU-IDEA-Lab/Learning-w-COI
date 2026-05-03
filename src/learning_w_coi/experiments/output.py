@@ -77,6 +77,7 @@ def write_run_metadata(
     data_files: list[Path],
     plot_files: list[Path] | None = None,
     artifact_files: list[Path] | None = None,
+    external_artifact_files: list[Path] | None = None,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Path]:
     run_path = Path(run_dir)
@@ -95,6 +96,7 @@ def write_run_metadata(
         "data_files": [str(path.relative_to(run_path)) for path in data_files],
         "plot_files": [str(path.relative_to(run_path)) for path in (plot_files or [])],
         "artifact_files": [str(path.relative_to(run_path)) for path in (artifact_files or [])],
+        "external_artifact_files": [str(path) for path in (external_artifact_files or [])],
     }
     if extra:
         manifest.update(_jsonable(extra))

@@ -27,6 +27,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cache-dir", default="data/raw")
     parser.add_argument("--output-dir", default="data/noise_results")
     parser.add_argument("--run-id", default=None, help="Optional run directory name under output-dir/noise/.")
+    parser.add_argument("--prior-bank-dir", default="data/prior_banks", help="Directory for reusable empirical prior banks.")
+    parser.add_argument("--no-reuse-prior-banks", action="store_true", help="Disable loading existing empirical prior banks.")
+    parser.add_argument("--no-save-prior-banks", action="store_true", help="Disable saving empirical prior banks.")
     parser.add_argument(
         "--prior-types",
         nargs="*",
@@ -75,6 +78,9 @@ def main() -> int:
         cache_dir=args.cache_dir,
         output_dir=args.output_dir,
         run_id=args.run_id,
+        prior_bank_dir=args.prior_bank_dir,
+        reuse_prior_banks=not args.no_reuse_prior_banks,
+        save_prior_banks=not args.no_save_prior_banks,
         noise_prior_types=tuple(args.prior_types),
         empirical_prior_samples=args.empirical_prior_samples,
         compressed_support=args.compressed_support,
@@ -98,8 +104,10 @@ def main() -> int:
     print(f"Manifest file: {written['manifest_file']}")
     for path in written["data_files"]:
         print(f"Wrote data file: {path}")
-    for path in written["artifact_files"]:
-        print(f"Wrote artifact: {path}")
+    for path in written["plot_files"]:
+        print(f"Wrote plot: {path}")
+    for path in written["prior_bank_files"]:
+        print(f"Prior bank: {path}")
     return 0
 
 

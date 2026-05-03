@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import time
 from pathlib import Path
@@ -26,7 +28,6 @@ from learning_w_coi.experiments.models import (
 )
 from learning_w_coi.experiments.output import (
     prepare_run_output_dir,
-    write_prior_bank_artifacts,
     write_run_metadata,
 )
 from learning_w_coi.experiments.plotting import safe_path_part, save_runtime_plots
@@ -159,6 +160,77 @@ def _empirical_bank_target_size(config: ExperimentConfig) -> int:
     return max(int(config.empirical_prior_samples), max(_empirical_support_grid(config)))
 
 
+def _hash_array(hasher: "hashlib._Hash", array: np.ndarray) -> None:
+    contiguous = np.ascontiguousarray(array)
+    hasher.update(str(contiguous.shape).encode("utf-8"))
+    hasher.update(str(contiguous.dtype).encode("utf-8"))
+    hasher.update(contiguous.view(np.uint8))
+
+
+def _prior_bank_fingerprint(
+    *,
+    X_train: np.ndarray,
+    y_train: np.ndarray,
+    base_weight_vector: np.ndarray,
+    model_name: str,
+    random_state: int,
+    target_size: int,
+) -> str:
+    hasher = hashlib.blake2b(digest_size=12)
+    hasher.update(model_name.encode("utf-8"))
+    hasher.update(str(random_state).encode("utf-8"))
+    hasher.update(str(target_size).encode("utf-8"))
+    _hash_array(hasher, np.asarray(X_train))
+    _hash_array(hasher, np.asarray(y_train))
+    _hash_array(hasher, np.asarray(base_weight_vector))
+    return hasher.hexdigest()
+
+
+def _prior_bank_cache_path(
+    *,
+    config: ExperimentConfig,
+    cache_metadata: dict[str, object],
+    fingerprint: str,
+    target_size: int,
+    feature_dim: int,
+    param_dim: int,
+) -> Path:
+    experiment_type = safe_path_part(cache_metadata.get("experiment_type", "standard"))
+    dataset = safe_path_part(cache_metadata.get("dataset", "dataset"))
+    model = safe_path_part(cache_metadata.get("model", "model"))
+    representation = safe_path_part(cache_metadata.get("representation", "full"))
+    run_index = int(cache_metadata.get("run", 0))
+    random_state = int(cache_metadata.get("random_state", 0))
+    filename = (
+        f"run_{run_index:03d}_{representation}"
+        f"_seed_{random_state}_samples_{target_size}"
+        f"_feat_{feature_dim}_param_{param_dim}_{fingerprint}.npz"
+    )
+    return Path(config.prior_bank_dir) / experiment_type / dataset / model / filename
+
+
+def _load_prior_bank_cache(path: Path, *, target_size: int, param_dim: int) -> np.ndarray | None:
+    if not path.exists():
+        return None
+    try:
+        data = np.load(path, allow_pickle=False)
+        weights = np.asarray(data["weights"], dtype=float)
+    except Exception:
+        return None
+    if weights.ndim != 2 or weights.shape[0] < target_size or weights.shape[1] != param_dim:
+        return None
+    return weights[:target_size]
+
+
+def _save_prior_bank_cache(path: Path, weights: np.ndarray, metadata: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        path,
+        weights=np.asarray(weights, dtype=float),
+        metadata=np.array(json.dumps(metadata, sort_keys=True)),
+    )
+
+
 def _stratified_bootstrap_indices(
     y: np.ndarray,
     *,
@@ -182,9 +254,54 @@ def _estimate_empirical_weight_bank(
     config: ExperimentConfig,
     random_state: int,
     progress_label: str,
-) -> tuple[np.ndarray, float]:
+    cache_metadata: dict[str, object] | None = None,
+) -> tuple[np.ndarray, float, Path | None, bool]:
     start = time.perf_counter()
     target_size = max(1, _empirical_bank_target_size(config))
+    param_dim = int(len(base_weight_vector))
+    feature_dim = int(X_train.shape[1])
+    cache_path: Path | None = None
+    cache_metadata = dict(cache_metadata or {})
+    cache_metadata.update(
+        {
+            "model": model_name,
+            "target_size": target_size,
+            "feature_dim": feature_dim,
+            "param_dim": param_dim,
+            "random_state": random_state,
+        }
+    )
+    if config.reuse_prior_banks or config.save_prior_banks:
+        fingerprint = _prior_bank_fingerprint(
+            X_train=X_train,
+            y_train=y_train,
+            base_weight_vector=base_weight_vector,
+            model_name=model_name,
+            random_state=random_state,
+            target_size=target_size,
+        )
+        cache_metadata["fingerprint"] = fingerprint
+        cache_path = _prior_bank_cache_path(
+            config=config,
+            cache_metadata=cache_metadata,
+            fingerprint=fingerprint,
+            target_size=target_size,
+            feature_dim=feature_dim,
+            param_dim=param_dim,
+        )
+        if config.reuse_prior_banks:
+            cached_weights = _load_prior_bank_cache(cache_path, target_size=target_size, param_dim=param_dim)
+            if cached_weights is not None:
+                elapsed = time.perf_counter() - start
+                _log_progress(
+                    config.show_progress,
+                    "Loaded empirical prior bank for %s from %s in %.2fs",
+                    progress_label,
+                    cache_path,
+                    elapsed,
+                )
+                return cached_weights, elapsed, cache_path, True
+
     weights = [np.asarray(base_weight_vector, dtype=float)]
     rng = np.random.default_rng(random_state)
     attempts = 0
@@ -249,7 +366,17 @@ def _estimate_empirical_weight_bank(
         attempts,
         time.perf_counter() - start,
     )
-    return np.vstack(weights), time.perf_counter() - start
+    weights_array = np.vstack(weights)
+    elapsed = time.perf_counter() - start
+    if config.save_prior_banks and cache_path is not None:
+        metadata = {
+            **cache_metadata,
+            "collected": int(len(weights_array)),
+            "attempts": int(attempts),
+            "time_prior_estimate": float(elapsed),
+        }
+        _save_prior_bank_cache(cache_path, weights_array, metadata)
+    return weights_array, elapsed, cache_path, False
 
 
 def _evaluate_prior(
@@ -407,35 +534,29 @@ def _run_single_trial(
 
     empirical_weight_bank = None
     time_prior_estimate = 0.0
+    prior_bank_path: Path | None = None
+    prior_bank_cache_hit = False
     if any(_is_empirical_finite_prior(prior_name) for prior_name in config.priors):
-        empirical_weight_bank, time_prior_estimate = _estimate_empirical_weight_bank(
+        prior_bank_random_state = random_state + 50000
+        empirical_weight_bank, time_prior_estimate, prior_bank_path, prior_bank_cache_hit = _estimate_empirical_weight_bank(
             base_weight_vector=weight_vector,
             model_name=model_name,
             X_train=X_train_model,
             y_train=y_train_encoded,
             config=config,
-            random_state=random_state + 50000,
+            random_state=prior_bank_random_state,
             progress_label=trial_label,
-        )
-
-    prior_bank_artifacts: list[dict[str, object]] = []
-    if empirical_weight_bank is not None:
-        prior_bank_artifacts.append(
-            {
+            cache_metadata={
+                "experiment_type": "standard",
                 "dataset": dataset.dataset_name,
-                "model": model_name,
                 "run": int(run_index),
                 "representation": "pca" if config.use_pca else "full",
                 "pca_dim": int(effective_pca_dim),
                 "requested_pca_dim": int(requested_pca_dim),
-                "feature_dim": int(X_train_model.shape[1]),
-                "param_dim": int(len(weight_vector)),
-                "empirical_prior_samples": int(len(empirical_weight_bank)),
-                "time_prior_estimate": float(time_prior_estimate),
-                "random_state": int(random_state),
-                "weights": empirical_weight_bank,
-            }
+            },
         )
+
+    prior_bank_files = [prior_bank_path] if prior_bank_path is not None else []
 
     rows: list[dict[str, object]] = []
     empirical_support_sizes = _empirical_support_grid(config)
@@ -489,6 +610,8 @@ def _run_single_trial(
                     "time_train": time_train,
                     "time_eval": time_eval,
                     "time_prior_estimate": row_prior_estimate_time,
+                    "prior_bank_cache_hit": bool(prior_bank_cache_hit) if _is_empirical_finite_prior(prior_name) else False,
+                    "prior_bank_path": str(prior_bank_path) if prior_bank_path is not None and _is_empirical_finite_prior(prior_name) else "",
                     "time_report": time_report,
                     "accuracy": accuracy_true,
                     "accuracy_true": accuracy_true,
@@ -511,7 +634,7 @@ def _run_single_trial(
             )
 
     _log_progress(config.show_progress, "Finished trial %s", trial_label)
-    return rows, prior_bank_artifacts
+    return rows, prior_bank_files
 
 
 def _summarize_results(raw_results: pd.DataFrame) -> pd.DataFrame:
@@ -528,6 +651,7 @@ def _summarize_results(raw_results: pd.DataFrame) -> pd.DataFrame:
             time_train_std=("time_train", "std"),
             time_prior_estimate_mean=("time_prior_estimate", "mean"),
             time_prior_estimate_std=("time_prior_estimate", "std"),
+            prior_bank_cache_hit_rate=("prior_bank_cache_hit", "mean"),
             time_report_mean=("time_report", "mean"),
             time_report_std=("time_report", "std"),
             accuracy_mean=("accuracy", "mean"),
@@ -586,27 +710,25 @@ def write_benchmark_outputs(
             written_files.extend([raw_path, summary_path])
 
     plot_files = save_runtime_plots(summary_results, run_dir, config.plot_formats)
-    prior_bank_files = write_prior_bank_artifacts(
-        run_dir,
-        raw_results.attrs.get("prior_bank_artifacts", []),
-    )
+    prior_bank_files = sorted({Path(path) for path in raw_results.attrs.get("prior_bank_files", [])})
     metadata_files = write_run_metadata(
         run_dir,
         experiment_type="standard",
         config=config,
         data_files=written_files,
         plot_files=plot_files,
-        artifact_files=prior_bank_files,
+        external_artifact_files=prior_bank_files,
         extra={
             "raw_rows": len(raw_results),
             "summary_rows": len(summary_results),
+            "prior_bank_files": [str(path) for path in prior_bank_files],
         },
     )
     return {
         "run_dir": run_dir,
         "data_files": written_files,
         "plot_files": plot_files,
-        "artifact_files": prior_bank_files,
+        "prior_bank_files": prior_bank_files,
         **metadata_files,
     }
 
@@ -615,7 +737,7 @@ def run_benchmark(config: ExperimentConfig) -> tuple[pd.DataFrame, pd.DataFrame]
     specs = _normalize_dataset_specs(config.datasets)
     rng = np.random.default_rng(config.seed)
     rows: list[dict[str, object]] = []
-    prior_bank_artifacts: list[dict[str, object]] = []
+    prior_bank_files: list[Path] = []
     completed_trials = 0
     _log_progress(
         config.show_progress,
@@ -686,13 +808,13 @@ def run_benchmark(config: ExperimentConfig) -> tuple[pd.DataFrame, pd.DataFrame]
                     random_state=random_state,
                 )
                 rows.extend(trial_rows)
-                prior_bank_artifacts.extend(trial_artifacts)
+                prior_bank_files.extend(path for path in trial_artifacts if path is not None)
                 completed_trials += 1
             _log_progress(config.show_progress, "Finished model %s on dataset %s", model_name, dataset.dataset_name)
         _log_progress(config.show_progress, "Finished dataset %s", dataset.dataset_name)
 
     raw_results = pd.DataFrame(rows)
-    raw_results.attrs["prior_bank_artifacts"] = prior_bank_artifacts
+    raw_results.attrs["prior_bank_files"] = prior_bank_files
     summary_results = _summarize_results(raw_results)
     _log_progress(
         config.show_progress,

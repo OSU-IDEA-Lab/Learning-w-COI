@@ -111,3 +111,76 @@ def save_runtime_plots(
             plt.close(fig)
 
     return created
+
+
+def save_noise_plots(
+    summary: pd.DataFrame,
+    output_dir: str | Path,
+    plot_formats: tuple[str, ...] = ("png",),
+) -> list[Path]:
+    output_path = Path(output_dir)
+    output_path.mkdir(parents=True, exist_ok=True)
+    created: list[Path] = []
+    if summary.empty or "requested_compressed_support" not in summary.columns:
+        return created
+
+    plt.rcParams.update(
+        {
+            "figure.dpi": 140,
+            "savefig.dpi": 300,
+            "font.size": 10,
+            "axes.labelsize": 10,
+            "axes.titlesize": 11,
+            "legend.fontsize": 9,
+            "xtick.labelsize": 9,
+            "ytick.labelsize": 9,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+        }
+    )
+
+    metric_specs = {
+        "paper_time": ("paper_time_mean", "Paper runtime", "Seconds", True),
+        "time_solver": ("time_solver_mean", "Solver runtime", "Seconds", True),
+        "accuracy_loss": ("accuracy_loss_mean", "Accuracy loss", "Accuracy loss", False),
+        "utility_loss": ("utility_loss_vs_full_mean", "Utility loss vs. full revelation", "Utility loss", False),
+        "solver_success": ("solver_success_rate", "Solver success rate", "Success rate", False),
+    }
+    colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    frame = summary[summary["outcome"].eq("noisy_report")].copy()
+    if frame.empty:
+        return created
+
+    for model, model_frame in frame.groupby("model"):
+        model_dir = output_path / safe_path_part(model)
+        model_dir.mkdir(parents=True, exist_ok=True)
+        for metric_name, (y_col, title, ylabel, logy) in metric_specs.items():
+            if y_col not in model_frame.columns:
+                continue
+            fig, ax = plt.subplots(figsize=(5.4, 3.4))
+            for color_index, (dataset, dataset_frame) in enumerate(model_frame.groupby("dataset", sort=True)):
+                dataset_frame = dataset_frame.sort_values("requested_compressed_support")
+                ax.plot(
+                    dataset_frame["requested_compressed_support"],
+                    dataset_frame[y_col],
+                    marker="o",
+                    markersize=4,
+                    linewidth=1.8,
+                    color=colors[color_index % len(colors)],
+                    label=str(dataset).replace("_", " ").title(),
+                )
+            if logy and (model_frame[y_col] > 0).any():
+                ax.set_yscale("log")
+            ax.set_xlabel("Compressed support size")
+            ax.set_ylabel(ylabel)
+            ax.set_title(title)
+            ax.grid(True, axis="y", alpha=0.25, linewidth=0.8)
+            ax.legend(frameon=False)
+            fig.tight_layout(pad=0.6)
+            for fmt in plot_formats:
+                destination = model_dir / f"{metric_name}.{fmt}"
+                fig.savefig(destination, bbox_inches="tight")
+                created.append(destination)
+            plt.close(fig)
+
+    return created
