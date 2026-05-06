@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 
 import numpy as np
 from scipy.optimize import least_squares, minimize_scalar
@@ -20,6 +21,7 @@ class NoisyScalarSolution:
     solver_attempts: int
     solver_success: bool
     pattern: tuple[int, int]
+    timed_out: bool = False
 
 
 def compress_scalar_prior_quantiles(
@@ -86,10 +88,12 @@ class NoisyGaussianScalarProblem:
         observed = np.asarray(observed_report, dtype=float)
         reports = np.asarray(reports, dtype=float)
         z = (observed[..., None] - reports[None, :]) / self.sigma
-        likelihood = np.exp(-0.5 * z**2)
-        weighted = likelihood * self.probs
-        denom = np.sum(weighted, axis=-1)
-        return np.sum(weighted * self.support, axis=-1) / denom
+        log_weighted = np.log(self.probs)[None, :] - 0.5 * z**2
+        log_shift = np.max(log_weighted, axis=-1, keepdims=True)
+        weights = np.exp(log_weighted - log_shift)
+        denom = np.sum(weights, axis=-1)
+        posterior = np.sum(weights * self.support, axis=-1) / denom
+        return posterior
 
     def expected_posterior(self, report: float, reports: np.ndarray) -> float:
         observed = report + self._normal_offsets
@@ -170,6 +174,7 @@ def solve_noisy_gaussian_scalar(
     quadrature_points: int = 41,
     feasibility_tol: float = 1e-4,
     random_seed: int = 0,
+    max_seconds: float | None = None,
 ) -> NoisyScalarSolution:
     support = np.asarray(support, dtype=float)
     probs = np.asarray(probs, dtype=float)
@@ -188,9 +193,15 @@ def solve_noisy_gaussian_scalar(
     best: NoisyScalarSolution | None = None
     verified_candidates = 0
     solver_attempts = 0
+    started_at = time.perf_counter()
+    timed_out = False
 
     for t in range(n + 1):
+        if timed_out:
+            break
         for t_prime in range(n - t + 1):
+            if timed_out:
+                break
             q = n - t - t_prime
             if q == 0:
                 interiors = [np.array([], dtype=float)]
@@ -201,6 +212,9 @@ def solve_noisy_gaussian_scalar(
                     interiors.append(np.sort(rng.uniform(0.02, 0.98, size=q)))
 
             for x0 in interiors:
+                if max_seconds is not None and time.perf_counter() - started_at >= max_seconds:
+                    timed_out = True
+                    break
                 solver_attempts += 1
                 if q == 0:
                     reports = _reports_from_pattern(n, t, t_prime, x0)
@@ -256,6 +270,7 @@ def solve_noisy_gaussian_scalar(
                     solver_attempts=solver_attempts,
                     solver_success=True,
                     pattern=(t, t_prime),
+                    timed_out=False,
                 )
                 if best is None or candidate.objective > best.objective:
                     best = candidate
@@ -280,8 +295,10 @@ def solve_noisy_gaussian_scalar(
             solver_attempts=solver_attempts,
             solver_success=False,
             pattern=(n, 0),
+            timed_out=timed_out,
         )
     else:
         best.verified_candidates = verified_candidates
         best.solver_attempts = solver_attempts
+        best.timed_out = timed_out
     return best

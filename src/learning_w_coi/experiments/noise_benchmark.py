@@ -63,6 +63,7 @@ class NoiseBenchmarkConfig:
     noise_sigmas: tuple[float, ...] = (0.02, 0.05, 0.1, 0.2)
     solver_restarts: int = 10
     solver_feasibility_tol: float = 1e-4
+    solver_timeout_seconds: float | None = None
     quadrature_points: int = 41
     svm_c: float | None = None
     svm_max_iter: int | None = None
@@ -331,6 +332,7 @@ def _run_single_noise_trial(
                         "time_solver": 0.0,
                         "paper_time": time_train,
                         "solver_success": True,
+                        "solver_timed_out": False,
                         "solver_attempts": 0,
                         "verified_candidates": 0,
                         "foc_residual_max": 0.0,
@@ -352,6 +354,7 @@ def _run_single_noise_trial(
                         "time_solver": 0.0,
                         "paper_time": time_train + time_support_prepare,
                         "solver_success": True,
+                        "solver_timed_out": False,
                         "solver_attempts": 0,
                         "verified_candidates": 0,
                         "foc_residual_max": 0.0,
@@ -371,6 +374,7 @@ def _run_single_noise_trial(
                     quadrature_points=config.quadrature_points,
                     feasibility_tol=config.solver_feasibility_tol,
                     random_seed=random_state + requested_compressed_support * 100000 + int(10000 * sigma),
+                    max_seconds=config.solver_timeout_seconds,
                 )
                 time_solver = time.perf_counter() - solver_start
                 posterior_unit = float(solution.expected_posteriors[support_index])
@@ -391,6 +395,7 @@ def _run_single_noise_trial(
                         "time_solver": time_solver,
                         "paper_time": time_train + time_support_prepare + time_solver,
                         "solver_success": bool(solution.solver_success),
+                        "solver_timed_out": bool(solution.timed_out),
                         "solver_attempts": int(solution.solver_attempts),
                         "verified_candidates": int(solution.verified_candidates),
                         "foc_residual_max": float(solution.foc_residual_max),
@@ -431,6 +436,7 @@ def _summarize_noise_results(raw_results: pd.DataFrame) -> pd.DataFrame:
             compressed_support_mean=("compressed_support", "mean"),
             support_source_dim_mean=("support_source_dim", "mean"),
             solver_success_rate=("solver_success", "mean"),
+            solver_timed_out_rate=("solver_timed_out", "mean"),
             verified_candidates_mean=("verified_candidates", "mean"),
             foc_residual_max_mean=("foc_residual_max", "mean"),
             best_response_violation_mean=("best_response_violation", "mean"),

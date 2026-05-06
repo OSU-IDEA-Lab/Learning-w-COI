@@ -38,6 +38,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--pca-dims", nargs="*", type=int, default=None, help="Explicit PCA dims.")
     parser.add_argument("--no-pca", action="store_true", help="Use the full preprocessed feature representation.")
     parser.add_argument("--k-runs", type=int, default=5, help="Number of random train/test splits.")
+    parser.add_argument("--seed", type=int, default=123, help="Base random seed for train/test splits and bootstrap banks.")
     parser.add_argument("--cache-dir", default="data/raw", help="Directory for cached datasets.")
     parser.add_argument("--output-dir", default="data/results", help="Directory for benchmark outputs.")
     parser.add_argument("--run-id", default=None, help="Optional run directory name under output-dir/standard/.")
@@ -46,6 +47,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no-save-prior-banks", action="store_true", help="Disable saving empirical prior banks.")
     parser.add_argument("--output-formats", nargs="*", default=["csv", "parquet"], help="Data formats to write.")
     parser.add_argument("--plot-formats", nargs="*", default=["png"], help="Plot formats to write.")
+    parser.add_argument("--bias-scale", type=float, default=0.05, help="Bias magnitude used by the sender utility.")
+    parser.add_argument(
+        "--bias-mode",
+        choices=["relative_to_weight", "absolute"],
+        default="relative_to_weight",
+        help="Interpret bias-scale as relative to ||w|| or as an absolute norm.",
+    )
     parser.add_argument("--empirical-prior-samples", type=int, default=25, help="Bootstrap weight-bank size for empirical finite priors.")
     parser.add_argument(
         "--empirical-support-sizes",
@@ -81,12 +89,15 @@ def main() -> int:
         pca_dims=tuple(args.pca_dims) if args.pca_dims else None,
         use_pca=not args.no_pca,
         k_runs=args.k_runs,
+        seed=args.seed,
         cache_dir=args.cache_dir,
         output_dir=args.output_dir,
         run_id=args.run_id,
         prior_bank_dir=args.prior_bank_dir,
         reuse_prior_banks=not args.no_reuse_prior_banks,
         save_prior_banks=not args.no_save_prior_banks,
+        bias_scale=args.bias_scale,
+        bias_mode=args.bias_mode,
         output_formats=tuple(args.output_formats),
         plot_formats=tuple(args.plot_formats),
         empirical_prior_samples=args.empirical_prior_samples,

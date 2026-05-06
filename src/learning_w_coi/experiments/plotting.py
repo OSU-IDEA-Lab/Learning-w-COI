@@ -14,8 +14,10 @@ import pandas as pd
 
 
 PLOT_COLUMNS = {
-    "accuracy_reported": ("accuracy_reported_mean", "accuracy_reported_std", "Reported accuracy", "Accuracy"),
-    "utility_loss": ("utility_loss_mean", "utility_loss_std", "Utility loss", "Accuracy loss"),
+    "accuracy_reported": ("accuracy_mean", "accuracy_std", "Reported accuracy", "Accuracy"),
+    "accuracy_loss": ("accuracy_loss_mean", "accuracy_loss_std", "Accuracy loss", "Accuracy loss"),
+    "utility": ("utility_mean", "utility_std", "Reported utility", "Utility"),
+    "utility_loss": ("utility_loss_vs_full_mean", "utility_loss_vs_full_std", "Utility loss vs. full revelation", "Utility loss"),
     "time_report": ("time_report_mean", "time_report_std", "Reporting runtime", "Seconds"),
     "time_prior_estimate": (
         "time_prior_estimate_mean",
@@ -72,7 +74,16 @@ def save_runtime_plots(
     colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
     group_columns = ["dataset", "model"]
     for (dataset, model), frame in summary.groupby(group_columns):
-        frame = frame.sort_values(["prior", "pca_dim"])
+        if "outcome" in frame.columns:
+            frame = frame[frame["outcome"].eq("report")].copy()
+        if frame.empty:
+            continue
+        x_col = "pca_dim"
+        x_label = "PCA dimension"
+        if "requested_empirical_support" in frame.columns and frame["requested_empirical_support"].nunique() > 1:
+            x_col = "requested_empirical_support"
+            x_label = "Empirical support size"
+        frame = frame.sort_values(["prior", x_col])
         model_dir = output_path / safe_path_part(dataset) / safe_path_part(model)
         model_dir.mkdir(parents=True, exist_ok=True)
         for metric_name, (y_col, yerr_col, title, ylabel) in PLOT_COLUMNS.items():
@@ -81,10 +92,10 @@ def save_runtime_plots(
 
             fig, ax = plt.subplots(figsize=(4.8, 3.2))
             for color_index, (prior, prior_frame) in enumerate(frame.groupby("prior", sort=True)):
-                prior_frame = prior_frame.sort_values("pca_dim")
+                prior_frame = prior_frame.sort_values(x_col)
                 yerr = None if yerr_col is None else prior_frame[yerr_col].fillna(0.0)
                 ax.errorbar(
-                    prior_frame["pca_dim"],
+                    prior_frame[x_col],
                     prior_frame[y_col],
                     yerr=yerr,
                     marker="o",
@@ -96,7 +107,7 @@ def save_runtime_plots(
                     label=_prior_label(prior),
                 )
 
-            ax.set_xlabel("PCA dimension")
+            ax.set_xlabel(x_label)
             ax.set_ylabel(ylabel)
             ax.set_title(title)
             ax.grid(True, axis="y", alpha=0.25, linewidth=0.8)
