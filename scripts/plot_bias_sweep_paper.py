@@ -17,8 +17,9 @@ import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ANALYSIS_DIR = ROOT / "data" / "results" / "standard" / "analysis_bias_sweep_abs_support100"
-SUMMARY_PATH = ANALYSIS_DIR / "bias_sweep_abs_support100_summary_table.csv"
+ANALYSIS_DIR = ROOT / "data" / "results" / "noiseless" / "analysis_bias_sweep_abs_support50"
+SUMMARY_PATH = ANALYSIS_DIR / "bias_sweep_abs_support50_summary_table.csv"
+RAW_PATH = ANALYSIS_DIR / "bias_sweep_abs_support50_raw_combined.csv"
 OUTPUT_DIR = ANALYSIS_DIR / "paper_plots"
 
 DATASET_LABELS = {
@@ -157,9 +158,55 @@ def plot_common_legend() -> list[Path]:
     return outputs
 
 
+def build_summary_from_raw(raw: pd.DataFrame) -> pd.DataFrame:
+    raw = raw[raw["outcome"].isin(["babbling", "report"])].copy()
+    grouped = (
+        raw.groupby(["model", "dataset", "bias_scale", "outcome"], as_index=False)
+        .agg(
+            utility_mean=("utility", "mean"),
+            accuracy_mean=("accuracy", "mean"),
+            intervals_mean=("n_intervals", "mean"),
+            paper_time_mean=("paper_time", "mean"),
+            time_report_mean=("time_report", "mean"),
+        )
+    )
+    wide = grouped.pivot_table(
+        index=["model", "dataset", "bias_scale"],
+        columns="outcome",
+        values=["utility_mean", "accuracy_mean", "intervals_mean", "paper_time_mean", "time_report_mean"],
+        aggfunc="first",
+    )
+    wide.columns = [f"{metric}_{outcome}" for metric, outcome in wide.columns]
+    wide = wide.reset_index()
+    wide["model_label"] = wide["model"].map(MODEL_LABELS).fillna(wide["model"])
+    wide["dataset_label"] = wide["dataset"].map(DATASET_LABELS).fillna(wide["dataset"])
+    wide["informative_gain_vs_babbling"] = wide["utility_mean_report"] - wide["utility_mean_babbling"]
+    wide["report_equals_babbling_utility"] = wide["informative_gain_vs_babbling"].abs() <= 1e-12
+    columns = [
+        "model",
+        "model_label",
+        "dataset",
+        "dataset_label",
+        "bias_scale",
+        "utility_mean_babbling",
+        "utility_mean_report",
+        "informative_gain_vs_babbling",
+        "report_equals_babbling_utility",
+        "accuracy_mean_babbling",
+        "accuracy_mean_report",
+        "intervals_mean_report",
+        "paper_time_mean_report",
+        "time_report_mean_report",
+    ]
+    return wide[columns].sort_values(["model", "dataset", "bias_scale"])
+
+
 def main() -> int:
     if not SUMMARY_PATH.exists():
-        raise FileNotFoundError(f"Missing summary table: {SUMMARY_PATH}")
+        if not RAW_PATH.exists():
+            raise FileNotFoundError(f"Missing summary table and raw table: {SUMMARY_PATH}, {RAW_PATH}")
+        SUMMARY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        build_summary_from_raw(pd.read_csv(RAW_PATH)).to_csv(SUMMARY_PATH, index=False)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     configure_matplotlib()
 

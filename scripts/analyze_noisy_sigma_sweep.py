@@ -9,7 +9,7 @@ import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RESULT_ROOT = ROOT / "data" / "noise_results" / "noise"
+RESULT_ROOT = ROOT / "data" / "results" / "noise"
 OUT_DIR = RESULT_ROOT / "analysis_sigma_sweep"
 PLOT_DIR = OUT_DIR / "paper_plots"
 

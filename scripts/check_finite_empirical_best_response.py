@@ -33,16 +33,16 @@ DEFAULT_RAW = (
     ROOT
     / "data"
     / "results"
-    / "standard"
-    / "analysis_bias_sweep_abs_support100"
-    / "bias_sweep_abs_support100_raw_combined.csv"
+    / "noiseless"
+    / "analysis_bias_sweep_abs_support50"
+    / "bias_sweep_abs_support50_raw_combined.csv"
 )
 DEFAULT_OUTPUT = (
     ROOT
     / "data"
     / "results"
-    / "standard"
-    / "analysis_bias_sweep_abs_support100"
+    / "noiseless"
+    / "analysis_bias_sweep_abs_support50"
     / "best_response_verification"
 )
 
@@ -139,7 +139,7 @@ def _verify_partition(
 def _iter_reconstructed_biases(raw_report: pd.DataFrame) -> list[tuple[pd.Series, np.ndarray]]:
     reconstructed: list[tuple[pd.Series, np.ndarray]] = []
     for run_id in sorted(raw_report["run_id"].unique()):
-        config_path = ROOT / "data" / "results" / "standard" / run_id / "config.json"
+        config_path = ROOT / "data" / "results" / "noiseless" / run_id / "config.json"
         with config_path.open() as handle:
             config = json.load(handle)
         rng = np.random.default_rng(int(config["seed"]))

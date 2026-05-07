@@ -1,15 +1,20 @@
 # Learning-w-COI
 
-Benchmark code for learning with conflicts of interest (COI). The experiments
-study strategic learning between a learner and a user 
-
-## Paper Setting
-
-Each private dataset \(D\) induces a learner-optimal hypothesis
-\(\mathbf w_\ell^*(D)\). A prior over datasets therefore induces a prior over
-model parameters. This repository implements empirical versions of that prior
-and evaluates equilibrium strategy algorithms for real-world datasets.
-
+Financial, social, and political factors often prevent the interests of the owners of
+ML systems and services and their users from being perfectly aligned. ML systems
+often produce biased information that can influence users to make decisions that
+are not in their best interest. Current solution approaches require ML systems to
+implement protocols to mitigate their biases. However, ML system owners usually
+do not have any incentive to implement these protocols and often argue that it
+limits their freedom of expression or business. We believe that a successful solution
+to this problem must recognize the conflict of interest between the ML systems
+and their users, and use this information to protect users against information
+that adversely influences their decisions while allowing users to safely benefit
+from these systems. To this end, we propose a game-theoretic framework that
+models the interaction between ML systems and users with conflicts of interest.
+We present scalable algorithms with theoretical guarantees that maximize the
+amount of desired information and actions and minimize the amount of biased and
+manipulative actions in interaction with ML systems.
 
 ## Algorithms
 
@@ -36,8 +41,9 @@ learner on stratified bootstrap resamples of that training split.
   \(\varepsilon_{\mathrm{IC}}\) verification for empirical finite priors.
 - `notebooks/`: exploratory analysis notebooks.
 - `data/prior_banks/`: cached empirical prior banks.
-- `data/results/standard/`: noiseless benchmark outputs.
-- `data/noise_results/noise/`: noisy benchmark outputs.
+- `data/results/noiseless/`: paper noiseless benchmark outputs.
+- `data/results/noise/`: paper noisy benchmark outputs.
+- `data/test-results/`: older exploratory and smoke-test outputs.
 
 ## Datasets and Models
 
@@ -81,6 +87,7 @@ Run one small noiseless empirical-prior experiment:
 ```bash
 python3 scripts/run_benchmark.py \
   --run-id smoke_noiseless \
+  --output-dir data/test-results \
   --datasets credit_approval \
   --models linear_svm \
   --priors real_world_prior \
@@ -98,6 +105,7 @@ Run one small noisy empirical-prior experiment:
 ```bash
 python3 scripts/run_noise_benchmark.py \
   --run-id smoke_noisy \
+  --output-dir data/test-results \
   --datasets credit_approval \
   --model linear_svm \
   --k-runs 1 \
@@ -111,5 +119,3 @@ python3 scripts/run_noise_benchmark.py \
   --quadrature-points 11 \
   --output-formats csv
 ```
-
-
