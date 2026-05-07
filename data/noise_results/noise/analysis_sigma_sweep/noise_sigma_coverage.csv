@@ -1,9 +1,0 @@
-dataset,model,sigmas,n_sigmas,runs,raw_rows
-adult,linear_svm,"0.005, 0.02, 0.05, 0.1",4,3,36
-adult,torch_mlp,"0.005, 0.02, 0.05, 0.1",4,3,36
-bar_pass_prediction,linear_svm,"0.005, 0.02, 0.05, 0.1",4,3,36
-bar_pass_prediction,torch_mlp,"0.005, 0.02, 0.05, 0.1",4,3,36
-credit_approval,linear_svm,"0.005, 0.02, 0.05, 0.1",4,3,36
-credit_approval,torch_mlp,"0.005, 0.02, 0.05, 0.1",4,3,36
-prosper,linear_svm,"0.005, 0.02, 0.05, 0.1",4,3,36
-prosper,torch_mlp,"0.005, 0.02, 0.05, 0.1",4,3,36

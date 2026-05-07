@@ -9,7 +9,7 @@ import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NOISE_ROOT = ROOT / "data" / "noise_results" / "noise"
+NOISE_ROOT = ROOT / "data" / "results" / "noise"
 OUT_DIR = NOISE_ROOT / "analysis_factorization"
 
 

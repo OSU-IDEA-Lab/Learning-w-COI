@@ -75,6 +75,41 @@ def test_finite_scalar_prior_dp_babbles_when_bias_is_large():
     assert partition.n_intervals == 1
 
 
+def test_finite_scalar_prior_dp_weakly_dominates_babbling_in_expectation():
+    rng = np.random.default_rng(7)
+
+    def expected_utility(s_values, probs, blocks, posterior_means, beta):
+        total = 0.0
+        for block_index, (lo, hi) in enumerate(blocks):
+            block_s = s_values[lo : hi + 1]
+            block_probs = probs[lo : hi + 1]
+            posterior = posterior_means[block_index]
+            total += np.sum(block_probs * (-(posterior - (block_s + beta)) ** 2))
+        return float(total)
+
+    for _ in range(200):
+        n_support = int(rng.integers(2, 25))
+        s_values = np.sort(rng.normal(size=n_support))
+        probs = rng.gamma(shape=1.0, scale=1.0, size=n_support)
+        probs = probs / probs.sum()
+        beta = float(rng.uniform(0.0, 2.0))
+
+        partition = solve_finite_scalar_prior_dp(s_values, probs, beta=beta)
+        strategic_utility = expected_utility(
+            partition.s_values,
+            partition.probs,
+            partition.blocks,
+            partition.posterior_means,
+            beta,
+        )
+        prior_mean = float(np.sum(partition.probs * partition.s_values))
+        babbling_utility = float(
+            np.sum(partition.probs * (-(prior_mean - (partition.s_values + beta)) ** 2))
+        )
+
+        assert strategic_utility + 1e-10 >= babbling_utility
+
+
 def test_factorized_finite_report_from_weight_bank():
     weight_bank = np.array(
         [
