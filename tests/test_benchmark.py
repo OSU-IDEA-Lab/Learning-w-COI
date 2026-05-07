@@ -278,6 +278,76 @@ def test_empirical_prior_bank_reuses_legacy_standard_bank_for_noise_request(tmp_
     np.testing.assert_allclose(loaded_bank, saved_bank[:3])
 
 
+def test_empirical_prior_bank_replaces_stale_first_weight(tmp_path):
+    rng = np.random.default_rng(123)
+    X = rng.normal(size=(48, 5))
+    y = np.resize([0, 1, 2], X.shape[0])
+    config_save = ExperimentConfig(
+        models=("linear_svm",),
+        empirical_prior_samples=5,
+        prior_bank_dir=tmp_path / "prior_banks",
+        show_progress=False,
+    )
+    extractor = _make_extractor(
+        "linear_svm",
+        config=config_save,
+        input_dim=X.shape[1],
+        output_dim=int(len(np.unique(y))),
+        random_state=123,
+    )
+    extractor.fit(X, y)
+    base_weight = extractor.extract_weights()
+
+    saved_bank, _, saved_path, _ = _estimate_empirical_weight_bank(
+        base_weight_vector=base_weight,
+        model_name="linear_svm",
+        X_train=X,
+        y_train=y,
+        config=config_save,
+        random_state=50123,
+        progress_label="local/linear_svm/full/run=0",
+        cache_metadata={
+            "experiment_type": "standard",
+            "dataset": "local",
+            "run": 0,
+            "representation": "full",
+        },
+    )
+    assert saved_path is not None
+    legacy_path = tmp_path / "prior_banks" / "standard" / "local" / "linear_svm" / saved_path.name
+    legacy_path.parent.mkdir(parents=True, exist_ok=True)
+    saved_path.rename(legacy_path)
+
+    stale_base_weight = base_weight.copy()
+    stale_base_weight[0] += 1.0
+    config_reuse = ExperimentConfig(
+        models=("linear_svm",),
+        empirical_prior_samples=3,
+        prior_bank_dir=tmp_path / "prior_banks",
+        show_progress=False,
+    )
+    loaded_bank, _, loaded_path, loaded_hit = _estimate_empirical_weight_bank(
+        base_weight_vector=stale_base_weight,
+        model_name="linear_svm",
+        X_train=X,
+        y_train=y,
+        config=config_reuse,
+        random_state=50123,
+        progress_label="local/linear_svm/full/run=0",
+        cache_metadata={
+            "experiment_type": "noise",
+            "dataset": "local",
+            "run": 0,
+            "representation": "full",
+        },
+    )
+
+    assert loaded_hit
+    assert loaded_path == legacy_path
+    np.testing.assert_allclose(loaded_bank[0], stale_base_weight)
+    np.testing.assert_allclose(loaded_bank[1:], saved_bank[1:3])
+
+
 def test_run_benchmark_clamps_pca_dim_to_train_split(tmp_path):
     rng = np.random.default_rng(123)
     frame = pd.DataFrame(rng.normal(size=(60, 50)), columns=[f"x{i}" for i in range(50)])

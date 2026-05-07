@@ -307,7 +307,13 @@ def _find_compatible_prior_bank_cache(
     return compatible[0][1]
 
 
-def _load_prior_bank_cache(path: Path, *, target_size: int, param_dim: int) -> np.ndarray | None:
+def _load_prior_bank_cache(
+    path: Path,
+    *,
+    target_size: int,
+    param_dim: int,
+    base_weight_vector: np.ndarray | None = None,
+) -> np.ndarray | None:
     if not path.exists():
         return None
     try:
@@ -317,7 +323,10 @@ def _load_prior_bank_cache(path: Path, *, target_size: int, param_dim: int) -> n
         return None
     if weights.ndim != 2 or weights.shape[0] < target_size or weights.shape[1] != param_dim:
         return None
-    return weights[:target_size]
+    weights = np.array(weights[:target_size], dtype=float, copy=True)
+    if base_weight_vector is not None:
+        weights[0] = np.asarray(base_weight_vector, dtype=float)
+    return weights
 
 
 def _save_prior_bank_cache(path: Path, weights: np.ndarray, metadata: dict[str, object]) -> None:
@@ -400,6 +409,7 @@ def _estimate_empirical_weight_bank(
                     compatible_cache_path,
                     target_size=target_size,
                     param_dim=param_dim,
+                    base_weight_vector=base_weight_vector,
                 )
             else:
                 cached_weights = None

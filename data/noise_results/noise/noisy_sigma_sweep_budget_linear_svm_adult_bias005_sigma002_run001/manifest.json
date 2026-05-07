@@ -1,0 +1,27 @@
+{
+  "artifact_files": [],
+  "config_file": "config.json",
+  "created_at": "2026-05-06T12:12:43",
+  "data_files": [
+    "adult/linear_svm/noise_raw.csv",
+    "adult/linear_svm/noise_summary.csv"
+  ],
+  "experiment_type": "noise",
+  "external_artifact_files": [
+    "data/prior_banks/standard/adult/linear_svm/run_001_full_seed_150124_samples_100_feat_104_param_104_11b6d07c0b30718bd3cd4fec.npz"
+  ],
+  "git_commit": "3e9e4cebdb7eee972d941ea0d969ff48a21e99ef",
+  "plot_files": [
+    "plots/linear_svm/paper_time.png",
+    "plots/linear_svm/time_solver.png",
+    "plots/linear_svm/accuracy_loss.png",
+    "plots/linear_svm/utility_loss.png",
+    "plots/linear_svm/solver_success.png"
+  ],
+  "prior_bank_files": [
+    "data/prior_banks/standard/adult/linear_svm/run_001_full_seed_150124_samples_100_feat_104_param_104_11b6d07c0b30718bd3cd4fec.npz"
+  ],
+  "raw_rows": 3,
+  "run_id": "noisy_sigma_sweep_budget_linear_svm_adult_bias005_sigma002_run001",
+  "summary_rows": 3
+}

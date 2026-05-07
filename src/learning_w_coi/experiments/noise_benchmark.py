@@ -46,6 +46,7 @@ class NoiseBenchmarkConfig:
     datasets: tuple[str | DatasetSpec, ...] = ("credit_approval", "adult", "prosper", "bar_pass_prediction")
     model: str = "linear_svm"
     k_runs: int = 3
+    run_index_offset: int = 0
     test_size: float = 0.25
     seed: int = 123
     cache_dir: str | Path = "data/raw"
@@ -530,7 +531,8 @@ def run_noise_benchmark(config: NoiseBenchmarkConfig) -> tuple[pd.DataFrame, pd.
             dataset.X.shape[1],
             dataset.y.nunique(),
         )
-        for run_index in range(config.k_runs):
+        for local_run_index in range(config.k_runs):
+            run_index = config.run_index_offset + local_run_index
             random_state = config.seed + dataset_index * 100000 + run_index
             trial_rows, trial_prior_bank_files = _run_single_noise_trial(
                 dataset.dataset_name,

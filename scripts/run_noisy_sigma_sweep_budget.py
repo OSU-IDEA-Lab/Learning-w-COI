@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 import subprocess
 import sys
 
@@ -22,11 +24,26 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--empirical-prior-samples", default="100")
     parser.add_argument("--compressed-support", default="20")
     parser.add_argument("--solver-restarts", default="3")
+    parser.add_argument("--quadrature-points", default="41")
+    parser.add_argument("--jobs", type=int, default=1, help="Number of independent chunks to run in parallel.")
+    parser.add_argument("--chunk-by-run", action="store_true", help="Save each train/test run as a separate chunk.")
+    parser.add_argument(
+        "--stop-on-timeout",
+        action="store_true",
+        help="Stop the sweep at the first chunk timeout instead of continuing to the next chunk.",
+    )
     parser.add_argument("--max-chunks", type=int, default=None)
     return parser.parse_args()
 
 
 DATASET_ORDER = ["credit_approval", "adult", "prosper", "bar_pass_prediction"]
+
+
+@dataclass(frozen=True)
+class Chunk:
+    run_id: str
+    cmd: list[str]
+    timeout_seconds: float
 
 
 def model_seed(model: str, dataset: str) -> str:
@@ -35,76 +52,114 @@ def model_seed(model: str, dataset: str) -> str:
     return str(base_seed + dataset_offset)
 
 
-def main() -> int:
-    args = parse_args()
-    completed: list[str] = []
-    failed: list[tuple[str, object]] = []
-    chunk_count = 0
-
+def build_chunks(args: argparse.Namespace) -> list[Chunk]:
+    chunks: list[Chunk] = []
     for model in args.models:
         for dataset in args.datasets:
             bias_values = args.biases if args.biases else [None]
             for bias in bias_values:
                 for sigma in args.sigmas:
-                    if args.max_chunks is not None and chunk_count >= args.max_chunks:
-                        print(f"Stopping after max_chunks={args.max_chunks}.", flush=True)
-                        print("COMPLETED", completed, flush=True)
-                        print("FAILED", failed, flush=True)
-                        return 0
+                    run_indices = range(int(args.k_runs)) if args.chunk_by_run else (None,)
+                    for run_index in run_indices:
+                        if args.max_chunks is not None and len(chunks) >= args.max_chunks:
+                            return chunks
 
-                    sigma_slug = sigma.replace(".", "")
-                    if bias is None:
-                        bias_slug = "default"
-                    else:
-                        bias_slug = f"bias{bias.replace('.', '')}"
-                    run_id = f"noisy_sigma_sweep_budget_{model}_{dataset}_{bias_slug}_sigma{sigma_slug}"
-                    cmd = [
-                        sys.executable,
-                        "scripts/run_noise_benchmark.py",
-                        "--run-id",
-                        run_id,
-                        "--datasets",
-                        dataset,
-                        "--model",
-                        model,
-                        "--k-runs",
-                        args.k_runs,
-                        "--seed",
-                        model_seed(model, dataset),
-                        "--prior-types",
-                        "empirical",
-                        "--empirical-prior-samples",
-                        args.empirical_prior_samples,
-                        "--compressed-supports",
-                        args.compressed_support,
-                        "--noise-sigmas",
-                        sigma,
-                        "--solver-restarts",
-                        args.solver_restarts,
-                        "--solver-timeout-minutes",
-                        str(args.solver_timeout_minutes),
-                        "--output-formats",
-                        "csv",
-                    ]
-                    if bias is not None:
-                        cmd.extend(["--bias-scale", bias, "--bias-mode", args.bias_mode])
-                    print("RUN", " ".join(cmd), flush=True)
-                    chunk_count += 1
-                    chunk_timeout = args.solver_timeout_minutes * 60.0 * int(args.k_runs) + 300.0
-                    try:
-                        proc = subprocess.run(cmd, timeout=chunk_timeout)
-                    except subprocess.TimeoutExpired:
-                        failed.append((run_id, "timeout"))
-                        print(f"TIMEOUT {run_id}", flush=True)
-                        print("COMPLETED", completed, flush=True)
-                        print("FAILED", failed, flush=True)
-                        return 0
-                    if proc.returncode == 0:
-                        completed.append(run_id)
-                        print(f"DONE {run_id}", flush=True)
-                    else:
-                        failed.append((run_id, proc.returncode))
-                        print(f"FAILED {run_id} rc={proc.returncode}", flush=True)
+                        sigma_slug = sigma.replace(".", "")
+                        if bias is None:
+                            bias_slug = "default"
+                        else:
+                            bias_slug = f"bias{bias.replace('.', '')}"
+                        run_slug = "" if run_index is None else f"_run{run_index:03d}"
+                        run_id = f"noisy_sigma_sweep_budget_{model}_{dataset}_{bias_slug}_sigma{sigma_slug}{run_slug}"
+                        cmd = [
+                            sys.executable,
+                            "scripts/run_noise_benchmark.py",
+                            "--run-id",
+                            run_id,
+                            "--datasets",
+                            dataset,
+                            "--model",
+                            model,
+                            "--k-runs",
+                            "1" if run_index is not None else args.k_runs,
+                            "--seed",
+                            model_seed(model, dataset),
+                            "--prior-types",
+                            "empirical",
+                            "--empirical-prior-samples",
+                            args.empirical_prior_samples,
+                            "--compressed-supports",
+                            args.compressed_support,
+                            "--noise-sigmas",
+                            sigma,
+                            "--solver-restarts",
+                            args.solver_restarts,
+                            "--quadrature-points",
+                            args.quadrature_points,
+                            "--solver-timeout-minutes",
+                            str(args.solver_timeout_minutes),
+                            "--output-formats",
+                            "csv",
+                        ]
+                        if run_index is not None:
+                            cmd.extend(["--run-index-offset", str(run_index)])
+                        if bias is not None:
+                            cmd.extend(["--bias-scale", bias, "--bias-mode", args.bias_mode])
+                        chunk_runs = 1 if run_index is not None else int(args.k_runs)
+                        chunk_timeout = args.solver_timeout_minutes * 60.0 * chunk_runs + 300.0
+                        chunks.append(Chunk(run_id=run_id, cmd=cmd, timeout_seconds=chunk_timeout))
+    return chunks
+
+
+def run_chunk(chunk: Chunk) -> tuple[str, str | int]:
+    print("RUN", " ".join(chunk.cmd), flush=True)
+    try:
+        proc = subprocess.run(chunk.cmd, timeout=chunk.timeout_seconds)
+    except subprocess.TimeoutExpired:
+        print(f"TIMEOUT {chunk.run_id}", flush=True)
+        return chunk.run_id, "timeout"
+    if proc.returncode == 0:
+        print(f"DONE {chunk.run_id}", flush=True)
+        return chunk.run_id, 0
+    print(f"FAILED {chunk.run_id} rc={proc.returncode}", flush=True)
+    return chunk.run_id, proc.returncode
+
+
+def main() -> int:
+    args = parse_args()
+    jobs = max(1, int(args.jobs))
+    chunks = build_chunks(args)
+    completed: list[str] = []
+    failed: list[tuple[str, object]] = []
+
+    if args.max_chunks is not None:
+        print(f"Prepared {len(chunks)} chunks after max_chunks={args.max_chunks}.", flush=True)
+    else:
+        print(f"Prepared {len(chunks)} chunks.", flush=True)
+
+    if jobs == 1:
+        for chunk in chunks:
+            run_id, status = run_chunk(chunk)
+            if status == 0:
+                completed.append(run_id)
+            else:
+                failed.append((run_id, status))
+                if status == "timeout" and args.stop_on_timeout:
+                    break
+    else:
+        print(f"Running up to {jobs} chunks in parallel.", flush=True)
+        with ThreadPoolExecutor(max_workers=jobs) as executor:
+            future_to_chunk = {executor.submit(run_chunk, chunk): chunk for chunk in chunks}
+            for future in as_completed(future_to_chunk):
+                run_id, status = future.result()
+                if status == 0:
+                    completed.append(run_id)
+                else:
+                    failed.append((run_id, status))
+                    if status == "timeout" and args.stop_on_timeout:
+                        for pending in future_to_chunk:
+                            pending.cancel()
+                        break
 
     print("COMPLETED", completed, flush=True)
     print("FAILED", failed, flush=True)

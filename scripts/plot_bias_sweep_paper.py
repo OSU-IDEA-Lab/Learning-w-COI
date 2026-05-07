@@ -130,7 +130,7 @@ def plot_common_legend() -> list[Path]:
             marker="o",
             linewidth=3.0,
             markersize=8.0,
-            label="Optimal Strategic Report",
+            label="Strategic Report",
         ),
     ]
     fig, ax = plt.subplots(figsize=(5.4, 0.55), constrained_layout=True)

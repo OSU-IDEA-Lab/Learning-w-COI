@@ -4,6 +4,11 @@ import numpy as np
 
 from learning_w_coi.priors.gaussian import factorized_gaussian_report, gaussian_partition_diagnostics
 from learning_w_coi.priors.finite import factorized_finite_report, solve_finite_scalar_prior_dp
+from learning_w_coi.priors.noisy import (
+    NoisyGaussianScalarProblem,
+    _candidate_jacobian,
+    _candidate_residuals,
+)
 from learning_w_coi.priors.uniform import factorized_uniform_report
 
 
@@ -86,3 +91,36 @@ def test_factorized_finite_report_from_weight_bank():
     assert report.n_intervals == 3
     assert report.report_index == 1
     assert np.allclose(report.posterior_w_mean, weight_bank[1])
+
+
+def test_noisy_candidate_jacobian_matches_finite_difference():
+    support = np.linspace(0.0, 1.0, 6)
+    probs = np.full(len(support), 1.0 / len(support))
+    problem = NoisyGaussianScalarProblem(
+        support,
+        probs,
+        beta=0.08,
+        sigma=0.05,
+        quadrature_points=21,
+    )
+    x = np.array([0.18, 0.34, 0.61, 0.82])
+    kwargs = {
+        "problem": problem,
+        "n": len(support),
+        "t": 1,
+        "t_prime": 1,
+        "monotonic_penalty": 10.0,
+    }
+    jacobian = _candidate_jacobian(x, **kwargs)
+    finite_difference = np.zeros_like(jacobian)
+    step = 1e-6
+    for index in range(len(x)):
+        upper = x.copy()
+        lower = x.copy()
+        upper[index] += step
+        lower[index] -= step
+        finite_difference[:, index] = (
+            _candidate_residuals(upper, **kwargs) - _candidate_residuals(lower, **kwargs)
+        ) / (2.0 * step)
+
+    assert np.allclose(jacobian, finite_difference, atol=1e-6, rtol=1e-6)

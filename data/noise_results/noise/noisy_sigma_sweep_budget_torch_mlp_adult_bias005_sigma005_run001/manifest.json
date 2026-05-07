@@ -1,0 +1,27 @@
+{
+  "artifact_files": [],
+  "config_file": "config.json",
+  "created_at": "2026-05-06T14:59:08",
+  "data_files": [
+    "adult/torch_mlp/noise_raw.csv",
+    "adult/torch_mlp/noise_summary.csv"
+  ],
+  "experiment_type": "noise",
+  "external_artifact_files": [
+    "data/prior_banks/standard/adult/torch_mlp/run_001_full_seed_160124_samples_100_feat_105_param_3458_837838ccc2fba73bfc132482.npz"
+  ],
+  "git_commit": "3e9e4cebdb7eee972d941ea0d969ff48a21e99ef",
+  "plot_files": [
+    "plots/torch_mlp/paper_time.png",
+    "plots/torch_mlp/time_solver.png",
+    "plots/torch_mlp/accuracy_loss.png",
+    "plots/torch_mlp/utility_loss.png",
+    "plots/torch_mlp/solver_success.png"
+  ],
+  "prior_bank_files": [
+    "data/prior_banks/standard/adult/torch_mlp/run_001_full_seed_160124_samples_100_feat_105_param_3458_837838ccc2fba73bfc132482.npz"
+  ],
+  "raw_rows": 3,
+  "run_id": "noisy_sigma_sweep_budget_torch_mlp_adult_bias005_sigma005_run001",
+  "summary_rows": 3
+}

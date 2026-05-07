@@ -26,7 +26,7 @@ MODEL_LABELS = {
 }
 OUTCOME_LABELS = {
     "babbling": "Non-Strategic Report",
-    "noisy_report": "Optimal Strategic Report",
+    "noisy_report": "Strategic Report",
     "full_revelation": "Full Revelation Oracle",
 }
 OUTCOME_COLORS = {

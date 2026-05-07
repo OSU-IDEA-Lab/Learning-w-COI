@@ -24,6 +24,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--datasets", nargs="*", default=["credit_approval", "adult", "prosper", "bar_pass_prediction"])
     parser.add_argument("--model", default="linear_svm", choices=["linear_svm", "sklearn_mlp", "torch_mlp"])
     parser.add_argument("--k-runs", type=int, default=3)
+    parser.add_argument("--run-index-offset", type=int, default=0, help="Index offset for saved run labels and random seeds.")
     parser.add_argument("--seed", type=int, default=123, help="Base random seed for train/test splits and bootstrap banks.")
     parser.add_argument("--cache-dir", default="data/raw")
     parser.add_argument("--output-dir", default="data/noise_results")
@@ -84,6 +85,7 @@ def main() -> int:
         datasets=tuple(datasets),
         model=args.model,
         k_runs=args.k_runs,
+        run_index_offset=args.run_index_offset,
         seed=args.seed,
         cache_dir=args.cache_dir,
         output_dir=args.output_dir,
