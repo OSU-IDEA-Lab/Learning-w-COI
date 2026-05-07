@@ -40,6 +40,7 @@ def test_noise_benchmark_smoke(tmp_path):
         model="linear_svm",
         k_runs=1,
         output_dir=tmp_path,
+        prior_bank_dir=tmp_path / "prior_banks",
         run_id="noise_test",
         noise_prior_types=("finite_uniform",),
         empirical_prior_samples=4,

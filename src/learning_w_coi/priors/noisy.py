@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 
 import numpy as np
 from scipy.optimize import least_squares, minimize_scalar
@@ -20,6 +21,7 @@ class NoisyScalarSolution:
     solver_attempts: int
     solver_success: bool
     pattern: tuple[int, int]
+    timed_out: bool = False
 
 
 def compress_scalar_prior_quantiles(
@@ -86,10 +88,101 @@ class NoisyGaussianScalarProblem:
         observed = np.asarray(observed_report, dtype=float)
         reports = np.asarray(reports, dtype=float)
         z = (observed[..., None] - reports[None, :]) / self.sigma
-        likelihood = np.exp(-0.5 * z**2)
-        weighted = likelihood * self.probs
-        denom = np.sum(weighted, axis=-1)
-        return np.sum(weighted * self.support, axis=-1) / denom
+        log_weighted = np.log(self.probs)[None, :] - 0.5 * z**2
+        log_shift = np.max(log_weighted, axis=-1, keepdims=True)
+        weights = np.exp(log_weighted - log_shift)
+        denom = np.sum(weights, axis=-1)
+        posterior = np.sum(weights * self.support, axis=-1) / denom
+        return posterior
+
+    def _posterior_moments(
+        self,
+        observed_report: np.ndarray | float,
+        reports: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        observed = np.asarray(observed_report, dtype=float)
+        reports = np.asarray(reports, dtype=float)
+        z = (observed[..., None] - reports[None, :]) / self.sigma
+        log_weighted = np.log(self.probs)[None, :] - 0.5 * z**2
+        log_shift = np.max(log_weighted, axis=-1, keepdims=True)
+        weights = np.exp(log_weighted - log_shift)
+        alphas = weights / np.sum(weights, axis=-1, keepdims=True)
+
+        posterior_s = np.sum(alphas * self.support, axis=-1)
+        posterior_report = np.sum(alphas * reports, axis=-1)
+        centered_reports = reports[None, :] - posterior_report[..., None]
+        posterior_s_y = np.sum(alphas * self.support * centered_reports, axis=-1) / (self.sigma**2)
+
+        var_reports = np.sum(alphas * centered_reports**2, axis=-1)
+        posterior_s_yy = (
+            np.sum(alphas * self.support * centered_reports**2, axis=-1)
+            - posterior_s * var_reports
+        ) / (self.sigma**4)
+        return posterior_s, posterior_s_y, posterior_s_yy
+
+    def utility_derivative(self, state_index: int, report: float, reports: np.ndarray) -> float:
+        observed = report + self._normal_offsets
+        posterior, posterior_y, _ = self._posterior_moments(observed, reports)
+        ideal = self.support[state_index] + self.beta
+        return float(2.0 * np.sum(self._normal_weights * (ideal - posterior) * posterior_y))
+
+    def utility_derivative_report_jacobian(
+        self,
+        state_index: int,
+        report: float,
+        reports: np.ndarray,
+        *,
+        variable_indices: np.ndarray,
+        shifted_variable_index: int | None = None,
+    ) -> np.ndarray:
+        observed = report + self._normal_offsets
+        reports = np.asarray(reports, dtype=float)
+        variable_indices = np.asarray(variable_indices, dtype=int)
+
+        z = (observed[:, None] - reports[None, :]) / self.sigma
+        log_weighted = np.log(self.probs)[None, :] - 0.5 * z**2
+        log_shift = np.max(log_weighted, axis=-1, keepdims=True)
+        weights = np.exp(log_weighted - log_shift)
+        alphas = weights / np.sum(weights, axis=-1, keepdims=True)
+
+        posterior = np.sum(alphas * self.support, axis=-1)
+        posterior_report = np.sum(alphas * reports, axis=-1)
+        centered_reports = reports[None, :] - posterior_report[:, None]
+        posterior_y = np.sum(alphas * self.support * centered_reports, axis=-1) / (self.sigma**2)
+
+        selected_alpha = alphas[:, variable_indices]
+        selected_support = self.support[variable_indices]
+        selected_reports = reports[variable_indices]
+        t = (observed[:, None] - selected_reports[None, :]) / (self.sigma**2)
+        centered_selected_reports = selected_reports[None, :] - posterior_report[:, None]
+        posterior_report_j = selected_alpha * t * (selected_support[None, :] - posterior[:, None])
+        posterior_y_j = (
+            selected_alpha
+            * (selected_support[None, :] - posterior[:, None])
+            * (centered_selected_reports / (self.sigma**2) * t + 1.0 / (self.sigma**2))
+            - selected_alpha * t * posterior_y[:, None]
+        )
+
+        ideal = self.support[state_index] + self.beta
+        jacobian = 2.0 * np.sum(
+            self._normal_weights[:, None]
+            * (-posterior_report_j * posterior_y[:, None] + (ideal - posterior[:, None]) * posterior_y_j),
+            axis=0,
+        )
+
+        if shifted_variable_index is not None:
+            matches = np.flatnonzero(variable_indices == shifted_variable_index)
+            if len(matches) > 0:
+                var_reports = np.sum(alphas * centered_reports**2, axis=-1)
+                posterior_yy = (
+                    np.sum(alphas * self.support * centered_reports**2, axis=-1)
+                    - posterior * var_reports
+                ) / (self.sigma**4)
+                shift_term = 2.0 * np.sum(
+                    self._normal_weights * (-(posterior_y**2) + (ideal - posterior) * posterior_yy)
+                )
+                jacobian[int(matches[0])] += float(shift_term)
+        return jacobian
 
     def expected_posterior(self, report: float, reports: np.ndarray) -> float:
         observed = report + self._normal_offsets
@@ -146,7 +239,7 @@ def _candidate_residuals(
 ) -> np.ndarray:
     q = n - t - t_prime
     reports = _reports_from_pattern(n, t, t_prime, x)
-    residuals = [problem.derivative(i, reports[i], reports) for i in range(t, t + q)]
+    residuals = [problem.utility_derivative(i, reports[i], reports) for i in range(t, t + q)]
 
     diffs = np.diff(reports)
     violations = np.maximum(-diffs, 0.0)
@@ -154,10 +247,77 @@ def _candidate_residuals(
         residuals.extend(monotonic_penalty * violations)
 
     if t > 0:
-        residuals.append(max(problem.derivative(t - 1, 0.0, reports), 0.0))
+        residuals.append(max(problem.utility_derivative(t - 1, 0.0, reports), 0.0))
     if t_prime > 0:
-        residuals.append(min(problem.derivative(n - t_prime, 1.0, reports), 0.0))
+        residuals.append(min(problem.utility_derivative(n - t_prime, 1.0, reports), 0.0))
     return np.asarray(residuals, dtype=float)
+
+
+def _candidate_jacobian(
+    x: np.ndarray,
+    *,
+    problem: NoisyGaussianScalarProblem,
+    n: int,
+    t: int,
+    t_prime: int,
+    monotonic_penalty: float,
+) -> np.ndarray:
+    q = n - t - t_prime
+    reports = _reports_from_pattern(n, t, t_prime, x)
+    variable_indices = np.arange(t, t + q, dtype=int)
+    rows: list[np.ndarray] = []
+
+    for state_index in range(t, t + q):
+        rows.append(
+            problem.utility_derivative_report_jacobian(
+                state_index,
+                reports[state_index],
+                reports,
+                variable_indices=variable_indices,
+                shifted_variable_index=state_index,
+            )
+        )
+
+    diffs = np.diff(reports)
+    for diff_index, diff in enumerate(diffs):
+        row = np.zeros(q, dtype=float)
+        if diff < 0.0:
+            left = diff_index
+            right = diff_index + 1
+            if t <= left < t + q:
+                row[left - t] += monotonic_penalty
+            if t <= right < t + q:
+                row[right - t] -= monotonic_penalty
+        rows.append(row)
+
+    if t > 0:
+        derivative = problem.utility_derivative(t - 1, 0.0, reports)
+        if derivative > 0.0:
+            rows.append(
+                problem.utility_derivative_report_jacobian(
+                    t - 1,
+                    0.0,
+                    reports,
+                    variable_indices=variable_indices,
+                )
+            )
+        else:
+            rows.append(np.zeros(q, dtype=float))
+    if t_prime > 0:
+        state_index = n - t_prime
+        derivative = problem.utility_derivative(state_index, 1.0, reports)
+        if derivative < 0.0:
+            rows.append(
+                problem.utility_derivative_report_jacobian(
+                    state_index,
+                    1.0,
+                    reports,
+                    variable_indices=variable_indices,
+                )
+            )
+        else:
+            rows.append(np.zeros(q, dtype=float))
+    return np.vstack(rows) if rows else np.zeros((0, q), dtype=float)
 
 
 def solve_noisy_gaussian_scalar(
@@ -170,6 +330,7 @@ def solve_noisy_gaussian_scalar(
     quadrature_points: int = 41,
     feasibility_tol: float = 1e-4,
     random_seed: int = 0,
+    max_seconds: float | None = None,
 ) -> NoisyScalarSolution:
     support = np.asarray(support, dtype=float)
     probs = np.asarray(probs, dtype=float)
@@ -188,9 +349,15 @@ def solve_noisy_gaussian_scalar(
     best: NoisyScalarSolution | None = None
     verified_candidates = 0
     solver_attempts = 0
+    started_at = time.perf_counter()
+    timed_out = False
 
     for t in range(n + 1):
+        if timed_out:
+            break
         for t_prime in range(n - t + 1):
+            if timed_out:
+                break
             q = n - t - t_prime
             if q == 0:
                 interiors = [np.array([], dtype=float)]
@@ -201,32 +368,40 @@ def solve_noisy_gaussian_scalar(
                     interiors.append(np.sort(rng.uniform(0.02, 0.98, size=q)))
 
             for x0 in interiors:
+                if max_seconds is not None and time.perf_counter() - started_at >= max_seconds:
+                    timed_out = True
+                    break
                 solver_attempts += 1
                 if q == 0:
                     reports = _reports_from_pattern(n, t, t_prime, x0)
                     foc_residual_max = 0.0
                 else:
-                    result = least_squares(
-                        _candidate_residuals,
-                        x0,
-                        bounds=(np.full(q, 0.0), np.full(q, 1.0)),
-                        args=(),
-                        kwargs={
-                            "problem": problem,
-                            "n": n,
-                            "t": t,
-                            "t_prime": t_prime,
-                            "monotonic_penalty": 10.0,
-                        },
-                        max_nfev=500,
-                        xtol=1e-7,
-                        ftol=1e-7,
-                        gtol=1e-7,
-                    )
+                    try:
+                        result = least_squares(
+                            _candidate_residuals,
+                            x0,
+                            jac=_candidate_jacobian,
+                            bounds=(np.full(q, 0.0), np.full(q, 1.0)),
+                            args=(),
+                            kwargs={
+                                "problem": problem,
+                                "n": n,
+                                "t": t,
+                                "t_prime": t_prime,
+                                "monotonic_penalty": 10.0,
+                            },
+                            max_nfev=500,
+                            xtol=1e-7,
+                            ftol=1e-7,
+                            gtol=1e-7,
+                            tr_solver="exact" if q < 2 else "lsmr",
+                        )
+                    except (np.linalg.LinAlgError, ValueError, FloatingPointError, IndexError):
+                        continue
                     reports = _reports_from_pattern(n, t, t_prime, result.x)
                     if np.any(np.diff(reports) < -1e-5):
                         continue
-                    foc = [problem.derivative(i, reports[i], reports) for i in range(t, t + q)]
+                    foc = [problem.utility_derivative(i, reports[i], reports) for i in range(t, t + q)]
                     foc_residual_max = float(np.max(np.abs(foc))) if foc else 0.0
 
                 utilities = np.array([problem.utility(i, reports[i], reports) for i in range(n)])
@@ -256,6 +431,7 @@ def solve_noisy_gaussian_scalar(
                     solver_attempts=solver_attempts,
                     solver_success=True,
                     pattern=(t, t_prime),
+                    timed_out=False,
                 )
                 if best is None or candidate.objective > best.objective:
                     best = candidate
@@ -280,8 +456,10 @@ def solve_noisy_gaussian_scalar(
             solver_attempts=solver_attempts,
             solver_success=False,
             pattern=(n, 0),
+            timed_out=timed_out,
         )
     else:
         best.verified_candidates = verified_candidates
         best.solver_attempts = solver_attempts
+        best.timed_out = timed_out
     return best

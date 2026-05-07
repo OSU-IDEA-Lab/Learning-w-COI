@@ -1,0 +1,46 @@
+{
+  "bias_mode": "absolute",
+  "bias_scale": 0.05,
+  "cache_dir": "data/raw",
+  "compressed_support": 10,
+  "compressed_supports": [
+    50
+  ],
+  "datasets": [
+    "bar_pass_prediction"
+  ],
+  "empirical_prior_samples": 100,
+  "extra_metadata": {},
+  "k_runs": 1,
+  "mlp_batch_size": 64,
+  "mlp_early_stopping_patience": 10,
+  "mlp_hidden_dim": 32,
+  "mlp_learning_rate": 0.001,
+  "mlp_max_epochs": 100,
+  "mlp_validation_fraction": 0.1,
+  "model": "linear_svm",
+  "noise_prior_types": [
+    "empirical"
+  ],
+  "noise_sigmas": [
+    0.05
+  ],
+  "output_dir": "data/noise_results",
+  "output_formats": [
+    "csv"
+  ],
+  "prior_bank_dir": "data/prior_banks",
+  "quadrature_points": 11,
+  "reuse_prior_banks": true,
+  "run_id": "noisy_sigma_sweep_budget_linear_svm_bar_pass_prediction_bias005_sigma005_run000",
+  "run_index_offset": 0,
+  "save_prior_banks": true,
+  "seed": 300123,
+  "show_progress": true,
+  "solver_feasibility_tol": 0.0001,
+  "solver_restarts": 1,
+  "solver_timeout_seconds": 1800.0,
+  "svm_c": null,
+  "svm_max_iter": null,
+  "test_size": 0.25
+}

@@ -27,10 +27,9 @@ from learning_w_coi.experiments.benchmark import (
 )
 from learning_w_coi.experiments.output import (
     prepare_run_output_dir,
-    write_prior_bank_artifacts,
     write_run_metadata,
 )
-from learning_w_coi.experiments.plotting import safe_path_part
+from learning_w_coi.experiments.plotting import safe_path_part, save_noise_plots
 from learning_w_coi.priors.geometry import decompose_weight
 from learning_w_coi.priors.noisy import (
     compress_scalar_prior_quantiles,
@@ -47,11 +46,15 @@ class NoiseBenchmarkConfig:
     datasets: tuple[str | DatasetSpec, ...] = ("credit_approval", "adult", "prosper", "bar_pass_prediction")
     model: str = "linear_svm"
     k_runs: int = 3
+    run_index_offset: int = 0
     test_size: float = 0.25
     seed: int = 123
     cache_dir: str | Path = "data/raw"
     output_dir: str | Path = "data/noise_results"
     run_id: str | None = None
+    prior_bank_dir: str | Path = "data/prior_banks"
+    reuse_prior_banks: bool = True
+    save_prior_banks: bool = True
     bias_scale: float = 0.05
     bias_mode: str = "relative_to_weight"
     noise_prior_types: tuple[str, ...] = ("empirical",)
@@ -61,6 +64,7 @@ class NoiseBenchmarkConfig:
     noise_sigmas: tuple[float, ...] = (0.02, 0.05, 0.1, 0.2)
     solver_restarts: int = 10
     solver_feasibility_tol: float = 1e-4
+    solver_timeout_seconds: float | None = None
     quadrature_points: int = 41
     svm_c: float | None = None
     svm_max_iter: int | None = None
@@ -227,35 +231,29 @@ def _run_single_noise_trial(
 
     empirical_bank = None
     empirical_time_prior_estimate = 0.0
+    prior_bank_path: Path | None = None
+    prior_bank_cache_hit = False
     if "empirical" in config.noise_prior_types:
-        empirical_bank, empirical_time_prior_estimate = _estimate_empirical_weight_bank(
+        prior_bank_random_state = random_state + 50000
+        empirical_bank, empirical_time_prior_estimate, prior_bank_path, prior_bank_cache_hit = _estimate_empirical_weight_bank(
             base_weight_vector=w_true,
             model_name=config.model,
             X_train=X_train_array,
             y_train=y_train_encoded,
             config=config,
-            random_state=random_state + 50000,
+            random_state=prior_bank_random_state,
             progress_label=trial_label,
-        )
-
-    prior_bank_artifacts: list[dict[str, object]] = []
-    if empirical_bank is not None:
-        prior_bank_artifacts.append(
-            {
+            cache_metadata={
+                "experiment_type": "noise",
                 "dataset": dataset_name,
-                "model": config.model,
                 "run": int(run_index),
                 "representation": "full",
                 "pca_dim": 0,
                 "requested_pca_dim": 0,
-                "feature_dim": int(X_train_array.shape[1]),
-                "param_dim": int(len(w_true)),
-                "empirical_prior_samples": int(len(empirical_bank)),
-                "time_prior_estimate": float(empirical_time_prior_estimate),
-                "random_state": int(random_state),
-                "weights": empirical_bank,
-            }
+            },
         )
+
+    prior_bank_files = [prior_bank_path] if prior_bank_path is not None else []
 
     base = {
         "dataset": dataset_name,
@@ -273,6 +271,8 @@ def _run_single_noise_trial(
         "accuracy_true": accuracy_true,
         "utility_full_revelation": utility_full,
         "source": dataset.metadata.get("source"),
+        "prior_bank_cache_hit": bool(prior_bank_cache_hit),
+        "prior_bank_path": str(prior_bank_path) if prior_bank_path is not None else "",
     }
 
     rows: list[dict[str, object]] = []
@@ -333,6 +333,7 @@ def _run_single_noise_trial(
                         "time_solver": 0.0,
                         "paper_time": time_train,
                         "solver_success": True,
+                        "solver_timed_out": False,
                         "solver_attempts": 0,
                         "verified_candidates": 0,
                         "foc_residual_max": 0.0,
@@ -354,6 +355,7 @@ def _run_single_noise_trial(
                         "time_solver": 0.0,
                         "paper_time": time_train + time_support_prepare,
                         "solver_success": True,
+                        "solver_timed_out": False,
                         "solver_attempts": 0,
                         "verified_candidates": 0,
                         "foc_residual_max": 0.0,
@@ -373,6 +375,7 @@ def _run_single_noise_trial(
                     quadrature_points=config.quadrature_points,
                     feasibility_tol=config.solver_feasibility_tol,
                     random_seed=random_state + requested_compressed_support * 100000 + int(10000 * sigma),
+                    max_seconds=config.solver_timeout_seconds,
                 )
                 time_solver = time.perf_counter() - solver_start
                 posterior_unit = float(solution.expected_posteriors[support_index])
@@ -393,6 +396,7 @@ def _run_single_noise_trial(
                         "time_solver": time_solver,
                         "paper_time": time_train + time_support_prepare + time_solver,
                         "solver_success": bool(solution.solver_success),
+                        "solver_timed_out": bool(solution.timed_out),
                         "solver_attempts": int(solution.solver_attempts),
                         "verified_candidates": int(solution.verified_candidates),
                         "foc_residual_max": float(solution.foc_residual_max),
@@ -403,7 +407,7 @@ def _run_single_noise_trial(
                 )
 
     _log_progress(config.show_progress, "Finished noise trial %s", trial_label)
-    return rows, prior_bank_artifacts
+    return rows, prior_bank_files
 
 
 def _summarize_noise_results(raw_results: pd.DataFrame) -> pd.DataFrame:
@@ -425,6 +429,7 @@ def _summarize_noise_results(raw_results: pd.DataFrame) -> pd.DataFrame:
             paper_time_mean=("paper_time", "mean"),
             paper_time_std=("paper_time", "std"),
             time_prior_estimate_mean=("time_prior_estimate", "mean"),
+            prior_bank_cache_hit_rate=("prior_bank_cache_hit", "mean"),
             time_support_prepare_mean=("time_support_prepare", "mean"),
             time_prior_total_mean=("time_prior_total", "mean"),
             param_dim_mean=("param_dim", "mean"),
@@ -432,6 +437,7 @@ def _summarize_noise_results(raw_results: pd.DataFrame) -> pd.DataFrame:
             compressed_support_mean=("compressed_support", "mean"),
             support_source_dim_mean=("support_source_dim", "mean"),
             solver_success_rate=("solver_success", "mean"),
+            solver_timed_out_rate=("solver_timed_out", "mean"),
             verified_candidates_mean=("verified_candidates", "mean"),
             foc_residual_max_mean=("foc_residual_max", "mean"),
             best_response_violation_mean=("best_response_violation", "mean"),
@@ -469,29 +475,35 @@ def write_noise_benchmark_outputs(
             else:
                 raise ValueError(f"Unsupported output format: {fmt}")
             written.extend([raw_path, summary_path])
-    prior_bank_files = write_prior_bank_artifacts(
-        run_dir,
-        raw_results.attrs.get("prior_bank_artifacts", []),
-    )
+    plot_files = save_noise_plots(summary_results, run_dir / "plots")
+    prior_bank_files = sorted({Path(path) for path in raw_results.attrs.get("prior_bank_files", [])})
     metadata_files = write_run_metadata(
         run_dir,
         experiment_type="noise",
         config=config,
         data_files=written,
-        artifact_files=prior_bank_files,
+        plot_files=plot_files,
+        external_artifact_files=prior_bank_files,
         extra={
             "raw_rows": len(raw_results),
             "summary_rows": len(summary_results),
+            "prior_bank_files": [str(path) for path in prior_bank_files],
         },
     )
-    return {"run_dir": run_dir, "data_files": written, "artifact_files": prior_bank_files, **metadata_files}
+    return {
+        "run_dir": run_dir,
+        "data_files": written,
+        "plot_files": plot_files,
+        "prior_bank_files": prior_bank_files,
+        **metadata_files,
+    }
 
 
 def run_noise_benchmark(config: NoiseBenchmarkConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
     specs = _normalize_dataset_specs(config.datasets)
     rng = np.random.default_rng(config.seed)
     rows: list[dict[str, object]] = []
-    prior_bank_artifacts: list[dict[str, object]] = []
+    prior_bank_files: list[Path] = []
 
     _log_progress(
         config.show_progress,
@@ -519,9 +531,10 @@ def run_noise_benchmark(config: NoiseBenchmarkConfig) -> tuple[pd.DataFrame, pd.
             dataset.X.shape[1],
             dataset.y.nunique(),
         )
-        for run_index in range(config.k_runs):
+        for local_run_index in range(config.k_runs):
+            run_index = config.run_index_offset + local_run_index
             random_state = config.seed + dataset_index * 100000 + run_index
-            trial_rows, trial_artifacts = _run_single_noise_trial(
+            trial_rows, trial_prior_bank_files = _run_single_noise_trial(
                 dataset.dataset_name,
                 dataset,
                 run_index=run_index,
@@ -530,11 +543,11 @@ def run_noise_benchmark(config: NoiseBenchmarkConfig) -> tuple[pd.DataFrame, pd.
                 random_state=random_state,
             )
             rows.extend(trial_rows)
-            prior_bank_artifacts.extend(trial_artifacts)
+            prior_bank_files.extend(path for path in trial_prior_bank_files if path is not None)
         _log_progress(config.show_progress, "Finished noise dataset %s", dataset.dataset_name)
 
     raw = pd.DataFrame(rows)
-    raw.attrs["prior_bank_artifacts"] = prior_bank_artifacts
+    raw.attrs["prior_bank_files"] = prior_bank_files
     summary = _summarize_noise_results(raw)
     _log_progress(
         config.show_progress,
