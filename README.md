@@ -39,6 +39,11 @@ learner on stratified bootstrap resamples of that training split.
 - `scripts/plot_bias_sweep_paper.py`: noiseless bias sweep paper plots.
 - `scripts/run_training_randomness_noiseless.py`: robustness check that fixes
   the empirical prior and train/test split, then varies the learner seed.
+- `scripts/run_inverse_forward_pipeline.py`: synthetic inverse-to-forward
+  experiment for active conflict estimation on an affine-line prior.
+- `scripts/run_empirical_inverse_forward_exact.py`: empirical inverse-to-forward
+  benchmark using small bootstrap prior supports and exact finite-prior
+  equilibrium search.
 - `scripts/check_finite_empirical_best_response.py`: full-vector
   \(\varepsilon_{\mathrm{IC}}\) verification for empirical finite priors.
 - `notebooks/`: exploratory analysis notebooks.
@@ -47,6 +52,10 @@ learner on stratified bootstrap resamples of that training split.
 - `data/results/noise/`: paper noisy benchmark outputs.
 - `data/results/noiseless/training_randomness/`: paper robustness result for
   learner training randomness.
+- `data/results/inverse_forward/affine_uniform/`: synthetic inverse-to-forward
+  results and plot.
+- `data/results/inverse_forward/empirical_exact/`: empirical exact
+  inverse-to-forward pilot results and plots.
 - `data/test-results/`: older exploratory and smoke-test outputs.
 
 ## Datasets and Models
@@ -141,4 +150,21 @@ python3 scripts/run_training_randomness_noiseless.py \
   --model torch_mlp \
   --datasets credit_approval adult prosper bar_pass_prediction \
   --repeats 10
+```
+
+The synthetic inverse-to-forward benchmark estimates the hidden scalar conflict
+from active queries, constructs the forward strategy using the estimate, and
+measures the resulting incentive-compatibility violation:
+
+```bash
+python3 scripts/run_inverse_forward_pipeline.py
+```
+
+The empirical exact inverse-to-forward pilot uses small supports from the
+bootstrap prior banks, chooses bias magnitudes relative to the projected
+interquantile spread, and uses exhaustive finite-support equilibrium search in
+the forward/oracle steps:
+
+```bash
+python3 scripts/run_empirical_inverse_forward_exact.py
 ```

@@ -148,7 +148,7 @@ def _evaluate_dataset(
         utility_full = -float(beta**2)
         utility_babbling = -float((prior_mean_s - (s_true + beta)) ** 2)
         utility_report = -float((posterior_report_s - (s_true + beta)) ** 2)
-        utility_best = max(utility_babbling, utility_report)
+        utility_best_strategy_choice = max(utility_babbling, utility_report)
 
         accuracy_report = _accuracy_for_weight(
             extractor,
@@ -191,9 +191,9 @@ def _evaluate_dataset(
                 "utility_full_revelation": utility_full,
                 "utility_babbling": utility_babbling,
                 "utility_report": utility_report,
-                "utility_best_available": utility_best,
+                "utility_best_report_or_non_strategic": utility_best_strategy_choice,
                 "gain_report_vs_babbling": utility_report - utility_babbling,
-                "gain_best_vs_full": utility_best - utility_full,
+                "gain_best_strategy_choice_vs_full": utility_best_strategy_choice - utility_full,
             }
         )
     return rows
@@ -220,8 +220,10 @@ def _summarize(raw: pd.DataFrame) -> pd.DataFrame:
             utility_babbling_std=("utility_babbling", "std"),
             utility_report_mean=("utility_report", "mean"),
             utility_report_std=("utility_report", "std"),
-            utility_best_mean=("utility_best_available", "mean"),
-            utility_best_std=("utility_best_available", "std"),
+            utility_report_min=("utility_report", "min"),
+            utility_report_max=("utility_report", "max"),
+            utility_best_report_or_non_strategic_mean=("utility_best_report_or_non_strategic", "mean"),
+            utility_best_report_or_non_strategic_std=("utility_best_report_or_non_strategic", "std"),
             time_train_mean=("time_train", "mean"),
             time_train_std=("time_train", "std"),
             time_report_mean=("time_report", "mean"),
@@ -230,10 +232,13 @@ def _summarize(raw: pd.DataFrame) -> pd.DataFrame:
             time_total_std=("time_total", "std"),
             gain_report_vs_babbling_mean=("gain_report_vs_babbling", "mean"),
             gain_report_vs_babbling_std=("gain_report_vs_babbling", "std"),
-            gain_best_vs_full_mean=("gain_best_vs_full", "mean"),
-            gain_best_vs_full_std=("gain_best_vs_full", "std"),
+            gain_best_strategy_choice_vs_full_mean=("gain_best_strategy_choice_vs_full", "mean"),
+            gain_best_strategy_choice_vs_full_std=("gain_best_strategy_choice_vs_full", "std"),
             report_win_rate=("gain_report_vs_babbling", lambda values: float((values > 0).mean())),
-            best_win_vs_full_rate=("gain_best_vs_full", lambda values: float((values > 0).mean())),
+            best_strategy_choice_win_vs_full_rate=(
+                "gain_best_strategy_choice_vs_full",
+                lambda values: float((values > 0).mean()),
+            ),
         )
         .sort_values(["dataset", "model"])
     )
