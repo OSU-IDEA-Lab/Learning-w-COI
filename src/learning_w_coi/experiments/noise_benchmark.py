@@ -63,6 +63,7 @@ class NoiseBenchmarkConfig:
     compressed_supports: tuple[int, ...] | None = None
     noise_sigmas: tuple[float, ...] = (0.02, 0.05, 0.1, 0.2)
     solver_restarts: int = 10
+    restart_until_timeout: bool = False
     solver_feasibility_tol: float = 1e-4
     solver_timeout_seconds: float | None = None
     quadrature_points: int = 41
@@ -86,6 +87,52 @@ def _posterior_weight(posterior_s: float, b_hat: np.ndarray, z: np.ndarray) -> n
 def _accuracy_for_weight(extractor, X_test: np.ndarray, y_test: np.ndarray, weight: np.ndarray) -> float:
     predictions = extractor.predict_with_weights(X_test, weight)
     return float(accuracy_score(y_test, predictions))
+
+
+def _prediction_shift_metrics(
+    *,
+    reference_predictions: np.ndarray,
+    candidate_predictions: np.ndarray,
+    classes: np.ndarray,
+    prefix: str,
+) -> dict[str, float | int]:
+    reference = np.asarray(reference_predictions)
+    candidate = np.asarray(candidate_predictions)
+    changed = candidate != reference
+    metrics: dict[str, float | int] = {
+        f"{prefix}_prediction_changed_count": int(np.sum(changed)),
+        f"{prefix}_prediction_changed_rate": float(np.mean(changed)) if len(changed) else 0.0,
+    }
+    if len(classes) == 2:
+        positive_label = classes[-1]
+        metrics[f"{prefix}_positive_prediction_rate"] = float(np.mean(candidate == positive_label))
+    else:
+        metrics[f"{prefix}_positive_prediction_rate"] = float("nan")
+    return metrics
+
+
+def _prediction_shift_row_metrics(
+    *,
+    reference_test_predictions: np.ndarray,
+    candidate_test_predictions: np.ndarray,
+    reference_train_predictions: np.ndarray,
+    candidate_train_predictions: np.ndarray,
+    classes: np.ndarray,
+) -> dict[str, float | int]:
+    return {
+        **_prediction_shift_metrics(
+            reference_predictions=reference_test_predictions,
+            candidate_predictions=candidate_test_predictions,
+            classes=classes,
+            prefix="test",
+        ),
+        **_prediction_shift_metrics(
+            reference_predictions=reference_train_predictions,
+            candidate_predictions=candidate_train_predictions,
+            classes=classes,
+            prefix="train",
+        ),
+    }
 
 
 def _compressed_support_grid(config: NoiseBenchmarkConfig) -> tuple[int, ...]:
@@ -196,6 +243,7 @@ def _run_single_noise_trial(
     preprocessor = build_preprocessor(X_train)
     X_train_array, X_test_array = transform_features(preprocessor, X_train, X_test)
     _, y_train_encoded, y_test_encoded = encode_classification_targets(y_train, y_test)
+    classes_encoded = np.asarray(np.unique(y_train_encoded))
     time_preprocess = time.perf_counter() - preprocess_start
 
     extractor = _make_extractor(
@@ -212,7 +260,9 @@ def _run_single_noise_trial(
 
     eval_start = time.perf_counter()
     true_predictions = extractor.predict(X_test_array)
+    true_train_predictions = extractor.predict(X_train_array)
     accuracy_true = float(accuracy_score(y_test_encoded, true_predictions))
+    train_accuracy_true = float(accuracy_score(y_train_encoded, true_train_predictions))
     time_eval = time.perf_counter() - eval_start
 
     w_true = extractor.extract_weights()
@@ -269,6 +319,7 @@ def _run_single_noise_trial(
         "time_train": time_train,
         "time_eval": time_eval,
         "accuracy_true": accuracy_true,
+        "train_accuracy_true": train_accuracy_true,
         "utility_full_revelation": utility_full,
         "source": dataset.metadata.get("source"),
         "prior_bank_cache_hit": bool(prior_bank_cache_hit),
@@ -304,8 +355,26 @@ def _run_single_noise_trial(
 
             prior_mean_raw = float(np.dot(probs, support_raw))
             babbling_weight = _posterior_weight(prior_mean_raw, b_hat, z_true)
-            accuracy_babbling = _accuracy_for_weight(extractor, X_test_array, y_test_encoded, babbling_weight)
+            babbling_predictions = extractor.predict_with_weights(X_test_array, babbling_weight)
+            babbling_train_predictions = extractor.predict_with_weights(X_train_array, babbling_weight)
+            accuracy_babbling = float(accuracy_score(y_test_encoded, babbling_predictions))
+            train_accuracy_babbling = float(accuracy_score(y_train_encoded, babbling_train_predictions))
             utility_babbling = _utility_raw(posterior_s=prior_mean_raw, s_true=s_true, beta=beta)
+            expected_utility_babbling = -float(np.dot(probs, (prior_mean_raw - (support_raw + beta)) ** 2))
+            babbling_shift_metrics = _prediction_shift_row_metrics(
+                reference_test_predictions=true_predictions,
+                candidate_test_predictions=babbling_predictions,
+                reference_train_predictions=true_train_predictions,
+                candidate_train_predictions=babbling_train_predictions,
+                classes=classes_encoded,
+            )
+            full_shift_metrics = _prediction_shift_row_metrics(
+                reference_test_predictions=true_predictions,
+                candidate_test_predictions=true_predictions,
+                reference_train_predictions=true_train_predictions,
+                candidate_train_predictions=true_train_predictions,
+                classes=classes_encoded,
+            )
 
             prior_base = {
                 **base,
@@ -327,14 +396,21 @@ def _run_single_noise_trial(
                         "outcome": "full_revelation",
                         "accuracy": accuracy_true,
                         "accuracy_loss": 0.0,
+                        "train_accuracy": train_accuracy_true,
+                        "train_accuracy_loss": 0.0,
+                        **full_shift_metrics,
                         "utility": utility_full,
                         "utility_loss_vs_full": 0.0,
+                        "expected_utility": utility_full,
+                        "expected_utility_loss_vs_full": 0.0,
                         "posterior_s": float(s_true),
                         "time_solver": 0.0,
                         "paper_time": time_train,
                         "solver_success": True,
                         "solver_timed_out": False,
                         "solver_attempts": 0,
+                        "restart_passes": 0,
+                        "restart_until_timeout": bool(config.restart_until_timeout),
                         "verified_candidates": 0,
                         "foc_residual_max": 0.0,
                         "best_response_violation": 0.0,
@@ -349,14 +425,21 @@ def _run_single_noise_trial(
                         "outcome": "babbling",
                         "accuracy": accuracy_babbling,
                         "accuracy_loss": accuracy_true - accuracy_babbling,
+                        "train_accuracy": train_accuracy_babbling,
+                        "train_accuracy_loss": train_accuracy_true - train_accuracy_babbling,
+                        **babbling_shift_metrics,
                         "utility": utility_babbling,
                         "utility_loss_vs_full": utility_full - utility_babbling,
+                        "expected_utility": expected_utility_babbling,
+                        "expected_utility_loss_vs_full": utility_full - expected_utility_babbling,
                         "posterior_s": prior_mean_raw,
                         "time_solver": 0.0,
                         "paper_time": time_train + time_support_prepare,
                         "solver_success": True,
                         "solver_timed_out": False,
                         "solver_attempts": 0,
+                        "restart_passes": 0,
+                        "restart_until_timeout": bool(config.restart_until_timeout),
                         "verified_candidates": 0,
                         "foc_residual_max": 0.0,
                         "best_response_violation": 0.0,
@@ -376,13 +459,25 @@ def _run_single_noise_trial(
                     feasibility_tol=config.solver_feasibility_tol,
                     random_seed=random_state + requested_compressed_support * 100000 + int(10000 * sigma),
                     max_seconds=config.solver_timeout_seconds,
+                    restart_until_timeout=config.restart_until_timeout,
                 )
                 time_solver = time.perf_counter() - solver_start
                 posterior_unit = float(solution.expected_posteriors[support_index])
                 posterior_raw = support_lo + support_scale * posterior_unit
                 report_weight = _posterior_weight(posterior_raw, b_hat, z_true)
-                accuracy_report = _accuracy_for_weight(extractor, X_test_array, y_test_encoded, report_weight)
+                report_predictions = extractor.predict_with_weights(X_test_array, report_weight)
+                report_train_predictions = extractor.predict_with_weights(X_train_array, report_weight)
+                accuracy_report = float(accuracy_score(y_test_encoded, report_predictions))
+                train_accuracy_report = float(accuracy_score(y_train_encoded, report_train_predictions))
                 utility_report = float(support_scale**2 * solution.utilities[support_index])
+                expected_utility_report = float(support_scale**2 * solution.objective)
+                report_shift_metrics = _prediction_shift_row_metrics(
+                    reference_test_predictions=true_predictions,
+                    candidate_test_predictions=report_predictions,
+                    reference_train_predictions=true_train_predictions,
+                    candidate_train_predictions=report_train_predictions,
+                    classes=classes_encoded,
+                )
                 rows.append(
                     {
                         **prior_base,
@@ -390,14 +485,21 @@ def _run_single_noise_trial(
                         "outcome": "noisy_report",
                         "accuracy": accuracy_report,
                         "accuracy_loss": accuracy_true - accuracy_report,
+                        "train_accuracy": train_accuracy_report,
+                        "train_accuracy_loss": train_accuracy_true - train_accuracy_report,
+                        **report_shift_metrics,
                         "utility": utility_report,
                         "utility_loss_vs_full": utility_full - utility_report,
+                        "expected_utility": expected_utility_report,
+                        "expected_utility_loss_vs_full": utility_full - expected_utility_report,
                         "posterior_s": posterior_raw,
                         "time_solver": time_solver,
                         "paper_time": time_train + time_support_prepare + time_solver,
                         "solver_success": bool(solution.solver_success),
                         "solver_timed_out": bool(solution.timed_out),
                         "solver_attempts": int(solution.solver_attempts),
+                        "restart_passes": int(solution.restart_passes),
+                        "restart_until_timeout": bool(solution.restart_until_timeout),
                         "verified_candidates": int(solution.verified_candidates),
                         "foc_residual_max": float(solution.foc_residual_max),
                         "best_response_violation": float(solution.best_response_violation),
@@ -420,10 +522,30 @@ def _summarize_noise_results(raw_results: pd.DataFrame) -> pd.DataFrame:
             accuracy_std=("accuracy", "std"),
             accuracy_loss_mean=("accuracy_loss", "mean"),
             accuracy_loss_std=("accuracy_loss", "std"),
+            train_accuracy_mean=("train_accuracy", "mean"),
+            train_accuracy_std=("train_accuracy", "std"),
+            train_accuracy_loss_mean=("train_accuracy_loss", "mean"),
+            train_accuracy_loss_std=("train_accuracy_loss", "std"),
+            test_prediction_changed_count_mean=("test_prediction_changed_count", "mean"),
+            test_prediction_changed_count_std=("test_prediction_changed_count", "std"),
+            test_prediction_changed_rate_mean=("test_prediction_changed_rate", "mean"),
+            test_prediction_changed_rate_std=("test_prediction_changed_rate", "std"),
+            train_prediction_changed_count_mean=("train_prediction_changed_count", "mean"),
+            train_prediction_changed_count_std=("train_prediction_changed_count", "std"),
+            train_prediction_changed_rate_mean=("train_prediction_changed_rate", "mean"),
+            train_prediction_changed_rate_std=("train_prediction_changed_rate", "std"),
+            test_positive_prediction_rate_mean=("test_positive_prediction_rate", "mean"),
+            test_positive_prediction_rate_std=("test_positive_prediction_rate", "std"),
+            train_positive_prediction_rate_mean=("train_positive_prediction_rate", "mean"),
+            train_positive_prediction_rate_std=("train_positive_prediction_rate", "std"),
             utility_mean=("utility", "mean"),
             utility_std=("utility", "std"),
             utility_loss_vs_full_mean=("utility_loss_vs_full", "mean"),
             utility_loss_vs_full_std=("utility_loss_vs_full", "std"),
+            expected_utility_mean=("expected_utility", "mean"),
+            expected_utility_std=("expected_utility", "std"),
+            expected_utility_loss_vs_full_mean=("expected_utility_loss_vs_full", "mean"),
+            expected_utility_loss_vs_full_std=("expected_utility_loss_vs_full", "std"),
             time_solver_mean=("time_solver", "mean"),
             time_solver_std=("time_solver", "std"),
             paper_time_mean=("paper_time", "mean"),
@@ -438,6 +560,7 @@ def _summarize_noise_results(raw_results: pd.DataFrame) -> pd.DataFrame:
             support_source_dim_mean=("support_source_dim", "mean"),
             solver_success_rate=("solver_success", "mean"),
             solver_timed_out_rate=("solver_timed_out", "mean"),
+            restart_passes_mean=("restart_passes", "mean"),
             verified_candidates_mean=("verified_candidates", "mean"),
             foc_residual_max_mean=("foc_residual_max", "mean"),
             best_response_violation_mean=("best_response_violation", "mean"),

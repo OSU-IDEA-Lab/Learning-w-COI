@@ -1,5 +1,0 @@
-dataset,dataset_label,overlaps,bias_values,max_gain,min_gain
-credit_approval,Credit Approval,0,6,0.0155093645167932,0.007954806494226361
-adult,Census,1,6,0.0018987668431924122,-0.006295478510410433
-prosper,Prosper Loan,2,6,0.0013941750043906997,-0.0003268884555876723
-bar_pass_prediction,School Admission,3,6,0.00011875413035647801,-3.353826954653402e-17

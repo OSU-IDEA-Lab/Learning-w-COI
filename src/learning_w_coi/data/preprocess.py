@@ -15,9 +15,13 @@ def _make_one_hot_encoder() -> OneHotEncoder:
         return OneHotEncoder(handle_unknown="ignore", sparse=False)
 
 
-def build_preprocessor(features: pd.DataFrame) -> ColumnTransformer:
+def build_preprocessor(features: pd.DataFrame, *, feature_mode: str = "all") -> ColumnTransformer:
+    if feature_mode not in {"all", "numeric"}:
+        raise ValueError("feature_mode must be 'all' or 'numeric'.")
     numeric_columns = list(features.select_dtypes(include=["number", "bool"]).columns)
-    categorical_columns = [column for column in features.columns if column not in numeric_columns]
+    categorical_columns = [] if feature_mode == "numeric" else [
+        column for column in features.columns if column not in numeric_columns
+    ]
 
     transformers = []
     if numeric_columns:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from pathlib import Path
 import subprocess
 import sys
 
@@ -24,9 +25,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--empirical-prior-samples", default="100")
     parser.add_argument("--compressed-support", default="20")
     parser.add_argument("--solver-restarts", default="3")
+    parser.add_argument(
+        "--restart-until-timeout",
+        action="store_true",
+        help="Run one deterministic restart pass over all patterns, then keep random restart passes until the solver timeout.",
+    )
     parser.add_argument("--quadrature-points", default="41")
     parser.add_argument("--jobs", type=int, default=1, help="Number of independent chunks to run in parallel.")
     parser.add_argument("--chunk-by-run", action="store_true", help="Save each train/test run as a separate chunk.")
+    parser.add_argument("--run-prefix", default="noisy_sigma_sweep_budget")
+    parser.add_argument("--output-dir", default="data/results")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Skip chunks whose run directory already contains a noise_raw.csv file.",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Print the chunks without running them.")
     parser.add_argument(
         "--stop-on-timeout",
         action="store_true",
@@ -44,6 +58,7 @@ class Chunk:
     run_id: str
     cmd: list[str]
     timeout_seconds: float
+    expected_dir: Path
 
 
 def model_seed(model: str, dataset: str) -> str:
@@ -70,10 +85,12 @@ def build_chunks(args: argparse.Namespace) -> list[Chunk]:
                         else:
                             bias_slug = f"bias{bias.replace('.', '')}"
                         run_slug = "" if run_index is None else f"_run{run_index:03d}"
-                        run_id = f"noisy_sigma_sweep_budget_{model}_{dataset}_{bias_slug}_sigma{sigma_slug}{run_slug}"
+                        run_id = f"{args.run_prefix}_{model}_{dataset}_{bias_slug}_sigma{sigma_slug}{run_slug}"
                         cmd = [
                             sys.executable,
                             "scripts/run_noise_benchmark.py",
+                            "--output-dir",
+                            args.output_dir,
                             "--run-id",
                             run_id,
                             "--datasets",
@@ -101,14 +118,27 @@ def build_chunks(args: argparse.Namespace) -> list[Chunk]:
                             "--output-formats",
                             "csv",
                         ]
+                        if args.restart_until_timeout:
+                            cmd.append("--restart-until-timeout")
                         if run_index is not None:
                             cmd.extend(["--run-index-offset", str(run_index)])
                         if bias is not None:
                             cmd.extend(["--bias-scale", bias, "--bias-mode", args.bias_mode])
                         chunk_runs = 1 if run_index is not None else int(args.k_runs)
                         chunk_timeout = args.solver_timeout_minutes * 60.0 * chunk_runs + 300.0
-                        chunks.append(Chunk(run_id=run_id, cmd=cmd, timeout_seconds=chunk_timeout))
+                        chunks.append(
+                            Chunk(
+                                run_id=run_id,
+                                cmd=cmd,
+                                timeout_seconds=chunk_timeout,
+                                expected_dir=Path(args.output_dir) / "noise" / run_id,
+                            )
+                        )
     return chunks
+
+
+def chunk_is_complete(chunk: Chunk) -> bool:
+    return any(chunk.expected_dir.glob("*/*/noise_raw.csv"))
 
 
 def run_chunk(chunk: Chunk) -> tuple[str, str | int]:
@@ -129,6 +159,10 @@ def main() -> int:
     args = parse_args()
     jobs = max(1, int(args.jobs))
     chunks = build_chunks(args)
+    if args.resume:
+        original = len(chunks)
+        chunks = [chunk for chunk in chunks if not chunk_is_complete(chunk)]
+        print(f"Resume mode: skipped {original - len(chunks)} completed chunks.", flush=True)
     completed: list[str] = []
     failed: list[tuple[str, object]] = []
 
@@ -136,9 +170,14 @@ def main() -> int:
         print(f"Prepared {len(chunks)} chunks after max_chunks={args.max_chunks}.", flush=True)
     else:
         print(f"Prepared {len(chunks)} chunks.", flush=True)
+    if args.dry_run:
+        for chunk in chunks:
+            print(chunk.run_id, "=>", " ".join(chunk.cmd), flush=True)
+        return 0
 
     if jobs == 1:
-        for chunk in chunks:
+        for index, chunk in enumerate(chunks, start=1):
+            print(f"CHUNK {index}/{len(chunks)}", flush=True)
             run_id, status = run_chunk(chunk)
             if status == 0:
                 completed.append(run_id)

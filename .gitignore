@@ -1,7 +1,12 @@
 .idea/
+.DS_Store
 __pycache__/
 .pytest_cache/
 .ipynb_checkpoints/
 *.pyc
 data/raw/
-data/results/
+data/prior_banks/
+data/test-results/
+data/results/*
+logs/
+scripts/data/

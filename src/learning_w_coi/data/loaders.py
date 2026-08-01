@@ -27,6 +27,7 @@ ADULT_COLUMNS = [
 ]
 
 CREDIT_COLUMNS = [f"A{i}" for i in range(1, 17)]
+GERMAN_CREDIT_COLUMNS = [f"A{i}" for i in range(1, 21)] + ["class"]
 PROSPER_TARGET = "ProsperScore"
 PROSPER_EXCLUDED_FEATURES = [
     "ListingKey",
@@ -66,6 +67,11 @@ BUILTIN_DATASETS = {
     },
     "adult": {
         "loader": "_load_adult",
+        "task": "classification",
+        "source": "uci",
+    },
+    "german_credit": {
+        "loader": "_load_german_credit",
         "task": "classification",
         "source": "uci",
     },
@@ -180,6 +186,35 @@ def _load_adult(cache_dir: str | Path) -> DatasetBundle:
         source="uci",
         source_path=str(data_path),
         extra_metadata={"uci_url": "https://www.archive.ics.uci.edu/ml/datasets/Adult"},
+    )
+
+
+def _load_german_credit(cache_dir: str | Path) -> DatasetBundle:
+    cache_path = _ensure_cache_dir(cache_dir)
+    data_path = cache_path / "german.data"
+    text = _download_text(
+        "https://archive.ics.uci.edu/ml/machine-learning-databases/statlog/german/german.data",
+        data_path,
+    )
+    frame = pd.read_csv(
+        StringIO(text),
+        sep=r"\s+",
+        header=None,
+        names=GERMAN_CREDIT_COLUMNS,
+    )
+    y = frame["class"].astype(int).astype(str)
+    return _normalize_bundle(
+        frame.drop(columns=["class"]),
+        y,
+        name="german_credit",
+        target_name="class",
+        source="uci",
+        source_path=str(data_path),
+        extra_metadata={
+            "uci_url": "https://archive.ics.uci.edu/dataset/144/statlog+german+credit+data",
+            "class_labels": ["1", "2"],
+            "class_description": {"1": "good credit risk", "2": "bad credit risk"},
+        },
     )
 
 

@@ -57,6 +57,14 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--noise-sigmas", nargs="*", type=float, default=[0.02, 0.05, 0.1, 0.2])
     parser.add_argument("--solver-restarts", type=int, default=10)
+    parser.add_argument(
+        "--restart-until-timeout",
+        action="store_true",
+        help=(
+            "After one deterministic pass over all endpoint patterns, keep running "
+            "additional random restart passes until --solver-timeout-minutes is reached."
+        ),
+    )
     parser.add_argument("--solver-feasibility-tol", type=float, default=1e-4)
     parser.add_argument("--solver-timeout-minutes", type=float, default=None, help="Optional wall-clock cap for each noisy solver call.")
     parser.add_argument("--quadrature-points", type=int, default=41)
@@ -101,6 +109,7 @@ def main() -> int:
         compressed_supports=tuple(args.compressed_supports) if args.compressed_supports else None,
         noise_sigmas=tuple(args.noise_sigmas),
         solver_restarts=args.solver_restarts,
+        restart_until_timeout=bool(args.restart_until_timeout),
         solver_feasibility_tol=args.solver_feasibility_tol,
         solver_timeout_seconds=None if args.solver_timeout_minutes is None else 60.0 * args.solver_timeout_minutes,
         quadrature_points=args.quadrature_points,
