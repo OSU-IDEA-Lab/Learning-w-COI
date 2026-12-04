@@ -1,3 +1,5 @@
+<img width="980" height="150" alt="image" src="https://github.com/user-attachments/assets/a1d86135-1837-4900-a2d7-e84782769693" />
+
 # Learning with Conflicts of Interest
 
 **Accepted at AAAI-27** · [Accepted paper](https://research.engr.oregonstate.edu/idea/sites/research.engr.oregonstate.edu.idea/files/aaai27_coi_ml.pdf) · [arXiv](https://arxiv.org/abs/2605.15504) · [arXiv PDF](https://arxiv.org/pdf/2605.15504)
