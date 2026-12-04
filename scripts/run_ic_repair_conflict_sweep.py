@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -267,9 +268,9 @@ def _write_reassign_alpha_two_latex(summary: pd.DataFrame, path: Path) -> None:
         r"\centering",
         r"\small",
         r"\setlength{\tabcolsep}{4pt}",
-        r"\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llrrrrr@{}}",
+        r"\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llrrrrrr@{}}",
         r"\toprule",
-        r"Model & Dataset & Uninformative & Reassign-then-Merge & Full & Cells & Moves \\",
+        r"Model & Dataset & Uninformative & Reassign-then-Merge & Full & Cells & Moves & RtM time (ms) \\",
         r"\midrule",
     ]
     last_model = None
@@ -286,6 +287,11 @@ def _write_reassign_alpha_two_latex(summary: pd.DataFrame, path: Path) -> None:
                     "$1$",
                     _fmt(row.reassign_cells_mean, row.reassign_cells_std, 1),
                     _fmt(row.reassign_moves_mean, row.reassign_moves_std, 1),
+                    _fmt(
+                        1000.0 * row.reassign_time_mean,
+                        1000.0 * row.reassign_time_std,
+                        1,
+                    ),
                 ]
             )
             + r" \\"
@@ -299,7 +305,9 @@ def _write_reassign_alpha_two_latex(summary: pd.DataFrame, path: Path) -> None:
             r"under the violating conflict scale $\alpha=2$. Reassign-then-Merge has "
             r"empirical $\varepsilon_{\mathrm{IC}}=0$ in every trial. Full revelation "
             r"violates IC and is shown only as the normalization benchmark. Moves reports "
-            r"the number of Phase~1 point reassignments.}",
+            r"the number of Phase~1 point reassignments. Runtime is the mean and sample "
+            r"standard deviation across three matched trials, using the median wall-clock "
+            r"time from five repeated solves within each trial.}",
             r"\label{tab:reassign-then-merge-alpha-two}",
             r"\end{table*}",
             "",
@@ -314,9 +322,17 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--alphas", type=float, nargs="+", default=[1.25, 2.0, 4.0])
     parser.add_argument("--epsilon", type=float, default=0.0)
+    parser.add_argument(
+        "--timing-repeats",
+        type=int,
+        default=5,
+        help="Repeated RtM solves per trial; the median is reported as runtime.",
+    )
     args = parser.parse_args()
     if any(alpha <= 1.0 for alpha in args.alphas):
         raise SystemExit("Every alpha must exceed 1 so Condition (A) is violated.")
+    if args.timing_repeats < 1:
+        raise SystemExit("timing-repeats must be at least 1.")
 
     output_dir = args.output_dir if args.output_dir.is_absolute() else ROOT / args.output_dir
     conflict_dir = output_dir / "conflicts"
@@ -347,12 +363,29 @@ def main() -> None:
                 probs,
                 epsilon=args.epsilon,
             )
-            reassign_result = reassign_then_merge_ic_repair(
-                support,
-                conflict,
-                probs,
-                move_budget=10 * len(support),
-                epsilon=args.epsilon,
+            reassign_timings: list[float] = []
+            reassign_result = None
+            for _ in range(args.timing_repeats):
+                started = time.perf_counter()
+                candidate = reassign_then_merge_ic_repair(
+                    support,
+                    conflict,
+                    probs,
+                    move_budget=10 * len(support),
+                    epsilon=args.epsilon,
+                )
+                reassign_timings.append(time.perf_counter() - started)
+                if reassign_result is not None:
+                    np.testing.assert_array_equal(
+                        candidate.partition.assignment,
+                        reassign_result.partition.assignment,
+                    )
+                reassign_result = candidate
+            assert reassign_result is not None
+            reassign_time_median = float(np.median(reassign_timings))
+            reassign_time_mean = float(np.mean(reassign_timings))
+            reassign_time_std = float(
+                np.std(reassign_timings, ddof=1) if len(reassign_timings) > 1 else 0.0
             )
             reassign_partition = reassign_result.partition
             repair_losses = np.sum(
@@ -415,6 +448,7 @@ def main() -> None:
                 posterior_means=result.posterior_means,
                 reassign_assignment=reassign_partition.assignment,
                 reassign_posterior_means=reassign_partition.posterior_means,
+                reassign_timing_seconds=np.asarray(reassign_timings, dtype=float),
             )
             rows.append(
                 {
@@ -441,6 +475,10 @@ def main() -> None:
                     "reassign_fallback_used": int(reassign_result.fallback_used),
                     "reassign_fallback_merges": reassign_partition.n_merges,
                     "reassign_max_deviation_gain": reassign_partition.max_gain,
+                    "reassign_time_seconds": reassign_time_median,
+                    "reassign_time_seconds_repeat_mean": reassign_time_mean,
+                    "reassign_time_seconds_repeat_std": reassign_time_std,
+                    "reassign_timing_repeats": len(reassign_timings),
                     "reassign_ic_certified": int(
                         reassign_partition.max_gain <= args.epsilon
                     ),
@@ -510,6 +548,8 @@ def main() -> None:
             reassign_moves_mean=("reassign_phase1_moves", "mean"),
             reassign_moves_std=("reassign_phase1_moves", "std"),
             reassign_fallback_rate=("reassign_fallback_used", "mean"),
+            reassign_time_mean=("reassign_time_seconds", "mean"),
+            reassign_time_std=("reassign_time_seconds", "std"),
             normalized_factorized_mean=("normalized_factorized", "mean"),
             normalized_factorized_std=("normalized_factorized", "std"),
             normalized_transferred_factorized_mean=(
@@ -551,6 +591,8 @@ def main() -> None:
             {
                 "alphas": args.alphas,
                 "epsilon": args.epsilon,
+                "timing_repeats": args.timing_repeats,
+                "runtime_statistic": "median wall-clock seconds over timing repeats",
                 "raw_inputs": [str(path) for path in args.raw],
                 "unique_trials": len(trials),
                 "evaluated_trials": len(raw),
