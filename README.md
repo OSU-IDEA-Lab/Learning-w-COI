@@ -2,17 +2,29 @@
 
 # Learning with Conflicts of Interest
 
-**Accepted at AAAI-27** · [Accepted paper](https://research.engr.oregonstate.edu/idea/sites/research.engr.oregonstate.edu.idea/files/aaai27_coi_ml.pdf) · [arXiv](https://arxiv.org/abs/2605.15504) · [arXiv PDF](https://arxiv.org/pdf/2605.15504)
+**Accepted at AAAI-27** · [arXiv](https://arxiv.org/abs/2605.15504) · [arXiv PDF](https://arxiv.org/pdf/2605.15504)
 
 Nischal Aryal, Arash Termehchy, Ali Vakilian, and Marianne Winslett
 
-Machine-learning systems and their users do not always have aligned interests. This repository accompanies *Learning with Conflicts of Interest*, which develops a game-theoretic framework for learning and strategic information exchange under such conflicts. The framework lets users retain useful information while limiting the effects of biased or manipulative recommendations, and includes scalable algorithms with theoretical guarantees for both data-independent and data-dependent learning error.
+Financial, social, and political factors often prevent the interests of the owners of ML systems and their users from
+being perfectly aligned. These systems often produce biased
+information that can influence users to make decisions that
+are not in their best interest, and vice versa. Current solution approaches require ML systems to implement protocols
+to mitigate their biases, or attempt to compel users to report
+data honestly. However, system owners and users usually have
+little incentive to implement these protocols. We believe that
+a successful solution to this problem must recognize the conflict of interest between the systems and their users, and use
+this information to protect both systems and users against information that adversely influences their decisions. Toward
+this end, we propose a game-theoretic framework that models
+the interaction between supervised learning systems and users
+with conflicts of interest. We present scalable algorithms with
+theoretical guarantees that maximize the amount of desired information and actions and minimize biased and manipulative
+actions in interaction with supervised learning systems.
 
 <p align="center">
   <img src="docs/assets/learning-with-conflicts-of-interest-overview.png" alt="Examples of conflicts of interest in personalized language models, recommendation systems, and risk prediction" width="100%">
 </p>
 
-<p align="center"><em>Conflicts can arise when user feedback or records shape personalized models, recommendations, and high-stakes predictions.</em></p>
 
 ## Repository contents
 
