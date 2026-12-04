@@ -17,6 +17,10 @@ from learning_w_coi.priors.finite import (
     solve_finite_scalar_prior_dp,
 )
 from learning_w_coi.priors.geometry import decompose_weight, unit_vector
+from learning_w_coi.priors.ic_repair import (
+    batch_merge_ic_repair,
+    reassign_then_merge_ic_repair,
+)
 from learning_w_coi.priors.noisy import (
     NoisyScalarSolution,
     compress_scalar_prior_quantiles,
@@ -24,6 +28,7 @@ from learning_w_coi.priors.noisy import (
     solve_noisy_gaussian_scalar,
 )
 from learning_w_coi.priors.uniform import FactorizedUniformReport, factorized_uniform_report
+from learning_w_coi.priors.types import ICRepairResult, ReassignThenMergeResult
 
 __all__ = [
     "FactorizedFiniteReport",
@@ -31,8 +36,11 @@ __all__ = [
     "FactorizedUniformReport",
     "FiniteScalarPartition",
     "GaussianScalarPartition",
+    "ICRepairResult",
     "NoisyScalarSolution",
+    "ReassignThenMergeResult",
     "aggregate_support",
+    "batch_merge_ic_repair",
     "compress_scalar_prior_quantiles",
     "decompose_weight",
     "empirical_s_prior_from_weight_bank",
@@ -43,6 +51,7 @@ __all__ = [
     "find_finest_gaussian_partition",
     "gaussian_partition_diagnostics",
     "normalize_scalar_support",
+    "reassign_then_merge_ic_repair",
     "solve_noisy_gaussian_scalar",
     "solve_finite_scalar_prior_dp",
     "unit_vector",

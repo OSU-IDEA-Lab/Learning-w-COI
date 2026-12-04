@@ -37,16 +37,37 @@ actions in interaction with supervised learning systems.
 - `scripts/run_empirical_inverse_forward_exact.py`: exact inverse-conflict benchmark.
 - `scripts/run_inverse_query_breakdown.py`: inverse query-budget analysis.
 - `scripts/run_inverse_random_query_baseline.py`: randomized inverse baseline.
+- `src/learning_w_coi/priors/ic_repair.py`: factorization-free Batch-Merging and Reassign-then-Merge algorithms.
+- `scripts/run_ic_repair_conflict_sweep.py`: conflict-scaled IC-repair experiments.
+- `scripts/run_support10_conflict_sweep.py`: support-10 comparison with the exhaustive user-optimal equilibrium.
+- `scripts/run_support15_greedy_benchmark.py`: support-15 Reassign-then-Merge benchmark.
 - `tests/`: unit and integration tests for the packaged code.
 
 This is a code-only reproducibility release. Raw datasets, cached prior banks, and generated results are not committed. Experiment outputs are written under `data/results/`, `data/test-results/`, and `data/prior_banks/`, which are ignored by Git.
+
+## Factorization-free IC repair
+
+The `dev-non-factorized-algorithm` branch adds two algorithms for finite empirical priors that do not assume independence between the conflict projection and the remaining model components:
+
+- **Batch-Merging IC Repair** begins with full revelation and repeatedly merges cells connected by profitable deviations.
+- **Reassign-then-Merge** first applies best-response reassignments and uses batch merging as a fallback. The returned partition is explicitly checked for empirical incentive compatibility.
+
+The support-10 experiments compare Reassign-then-Merge with exhaustive enumeration of all deterministic partitions. The support-15 benchmark reports the scalable algorithm separately because exhaustive enumeration is computationally prohibitive.
+
+```bash
+python3 scripts/run_ic_repair_conflict_sweep.py
+python3 scripts/run_transferred_factorized_ic_repair.py
+python3 scripts/run_support10_optimal_greedy.py
+python3 scripts/run_support10_conflict_sweep.py
+python3 scripts/run_support15_greedy_benchmark.py
+```
 
 ## Installation
 
 Python 3.11 or newer is required.
 
 ```bash
-git clone https://github.com/Nischal5123/Learning-w-COI.git
+git clone https://github.com/OSU-IDEA-Lab/Learning-w-COI.git
 cd Learning-w-COI
 python3 -m venv .venv
 source .venv/bin/activate

@@ -73,3 +73,37 @@ class FactorizedFiniteReport:
     beta: float
     objective: float
     n_intervals: int
+
+
+@dataclass
+class ICRepairResult:
+    """Partition and diagnostics returned by batch-merging IC repair."""
+
+    support: np.ndarray
+    probs: np.ndarray
+    conflict: np.ndarray
+    epsilon: float
+    cells: list[tuple[int, ...]]
+    masses: np.ndarray
+    posterior_means: np.ndarray
+    assignment: np.ndarray
+    preferred_cells: np.ndarray
+    gains: np.ndarray
+    max_gain: float
+    n_rounds: int
+    n_merges: int
+    support_index: int | None
+    report_index: int | None
+    report_cell: tuple[int, ...] | None
+    posterior_w_mean: np.ndarray | None
+
+
+@dataclass
+class ReassignThenMergeResult:
+    """Result and phase diagnostics for reassign-then-merge IC repair."""
+
+    partition: ICRepairResult
+    move_budget: int
+    phase1_moves: int
+    phase1_converged: bool
+    fallback_used: bool
